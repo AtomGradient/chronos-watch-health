@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 AtomGradient. All rights reserved.
+
+import ChronosLearnKit
+import Foundation
+
+/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` (`v0.6.15+`).
+///
+/// Responsibilities:
+/// 1. Imports zero-raw-key portable bundles exported by Apple Watch (`ChronosMemory.importBundle`).
+/// 2. Evaluates personal physiological baseline shifts across multi-day closed windows (`H/C` introspection).
+/// 3. Synthesizes personalized prompt chips and routes structured anti-bleed memory capsules (`ZERO_GATE` enforced on unrelated queries) for optional external/on-device LLM callbacks.
+public final class PhoneHealthCompanionNode: @unchecked Sendable {
+    public let syncedStateDirURL: URL
+    public private(set) var memory: ChronosMemory?
+    public private(set) var activeLiveSnapshot: WristLiveSnapshot?
+
+    private let lock = NSRecursiveLock()
+    private let keystoreDirURL: URL?
+
+    public init(
+        syncedStateDirURL: URL,
+        keystoreDirURL: URL? = nil,
+        ownerKey: String? = nil
+    ) throws {
+        try FileManager.default.createDirectory(at: syncedStateDirURL, withIntermediateDirectories: true)
+        self.syncedStateDirURL = syncedStateDirURL
+        self.keystoreDirURL = keystoreDirURL
+        if ChronosMemory.hasPersistedGeneration(in: syncedStateDirURL.path) {
+            self.memory = try ChronosMemory(
+                stateDir: syncedStateDirURL.path,
+                ownerKey: ownerKey,
+                tier: .standard,
+                capsuleFormat: .structuredAntiBleed,
+                autoSave: false
+            )
+        }
+    }
+
+    public func close() {
+        lock.lock()
+        let current = memory
+        memory = nil
+        lock.unlock()
+        current?.close()
+    }
+
+    /// Returns this iPhone's sovereign `X25519` public key token (`chrpk1_...`) so the paired Watch
+    /// can seal portable bundles exclusively for this phone without transmitting raw vault keys.
+    public static func devicePublicKey(keystoreDir: URL? = nil) throws -> String {
+        try ChronosMemory.devicePublicKey(keystoreDir: keystoreDir)
+    }
+
+    /// Unwraps an incoming encrypted portable bundle from Apple Watch into `syncedStateDirURL`
+    /// and hot-reloads the local `ChronosMemory` view.
+    @discardableResult
+    public func importWatchBundle(
+        from bundleURL: URL,
+        passphrase: String? = nil
+    ) throws -> ChronosLearnPersistenceOutcome {
+        lock.lock()
+        let prev = memory
+        memory = nil
+        lock.unlock()
+        prev?.close()
+
+        let receipt = try ChronosMemory.importBundle(
+            from: bundleURL,
+            stateDir: syncedStateDirURL,
+            passphrase: passphrase,
+            keystoreDir: keystoreDirURL
+        )
+        let reloaded = try ChronosMemory(
+            stateDir: syncedStateDirURL.path,
+            tier: .standard,
+            capsuleFormat: .structuredAntiBleed,
+            autoSave: false
+        )
+        lock.lock()
+        self.memory = reloaded
+        lock.unlock()
+        return receipt
+    }
+
+    /// Applies an incoming real-time wrist snapshot if unexpired and monotonically newer.
+    @discardableResult
+    public func applyLiveSnapshot(_ snapshot: WristLiveSnapshot, nowDate: Date = Date()) -> Bool {
+        guard snapshot.schemaVersion == 1,
+              let obsDate = WatchHealthDateParser.parseISO8601(snapshot.observedAtUtc),
+              let validUntil = WatchHealthDateParser.parseISO8601(snapshot.validUntilUtc),
+              validUntil > obsDate,
+              nowDate <= validUntil else {
+            return false
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if let cur = activeLiveSnapshot, snapshot.sequenceID < cur.sequenceID {
+            return false
+        }
+        activeLiveSnapshot = snapshot
+        return true
+    }
+
+    /// Records a subjective lifestyle clue locally on iPhone, reinterprets `H/C`, and returns the wire JSON
+    /// to send back to the paired Apple Watch (`WatchHealthConstants.ownerClueMessageKey`).
+    @discardableResult
+    public func applyLocalClueAndPrepareWatchRelay(
+        _ clue: OwnerHealthClue
+    ) throws -> (replay: ChronosLearnReplayOutcome, watchWireJSON: String) {
+        let mem = try ensureOrCreateLocalMemory()
+        _ = try mem.remember(
+            clue.text,
+            topic: clue.topic.isEmpty ? "owner_health_context" : clue.topic,
+            source: "iphone_owner_clue",
+            sourceKind: .ownerExplicit,
+            observedAtUtc: clue.timestampUtc,
+            observationKind: .episodicEvent,
+            spatialScope: .domainWide,
+            sensitivity: 2
+        )
+        let replay = try mem.session.replay(
+            clue: nil,
+            nowUtcIso: clue.timestampUtc,
+            phaseLevel: 2
+        )
+        _ = try mem.save()
+        let data = try JSONEncoder().encode(clue)
+        return (replay, String(decoding: data, as: UTF8.self))
+    }
+
+    /// Routes a health question against `ChronosMemory` (`capsuleFormat = .structuredAntiBleed = 3`).
+    /// Unrelated OOD questions hit `ZERO_GATE` (`zeroGateActive == true`, `0` memory tokens).
+    public func askHealthQuestion(
+        _ question: String,
+        validAtIso: String? = nil,
+        knownAtIso: String? = nil,
+        routeMode: ChronosLearnRoutingMode = .eventHistory,
+        maxSlots: Int32 = 6,
+        externalLLM: ((String, String) throws -> String)? = nil
+    ) throws -> ChronosMemoryAnswer {
+        let mem = try ensureOrCreateLocalMemory()
+        return try mem.ask(
+            question,
+            validAtIso: validAtIso,
+            knownAtIso: knownAtIso,
+            routeMode: routeMode,
+            maxSlots: maxSlots,
+            llm: externalLLM
+        )
+    }
+
+    /// Pure-CPU deterministic physiological baseline & deviation analyzer over synced `H/C`.
+    public func analyzePersonalBaseline(nowUtcIso: String? = nil) throws -> HealthCompanionSummary {
+        let nowDate = nowUtcIso.flatMap(WatchHealthDateParser.parseISO8601) ?? Date()
+        guard let mem = currentMemory() else {
+            return Self.makeEmptySummary()
+        }
+        let info = try mem.session.info()
+        let records = WatchHealthIntrospectionDecoder.extractRecords(from: mem, includeCold: true, limit: 256)
+
+        var obsByChannel: [String: [HealthWindowObservation]] = [:]
+        var clues: [OwnerHealthClue] = []
+        var latestWear: WristWearObservation?
+        var hasActiveSystemAlert = false
+
+        for rec in records {
+            if rec.topic == "device:wrist_wear",
+               let d = rec.text.data(using: .utf8),
+               let w = try? JSONDecoder().decode(WristWearObservation.self, from: d) {
+                if let prev = latestWear,
+                   let pDate = WatchHealthDateParser.parseISO8601(prev.observedAtUtc),
+                   let nDate = WatchHealthDateParser.parseISO8601(w.observedAtUtc),
+                   nDate < pDate {
+                    continue
+                }
+                latestWear = w
+            } else if rec.source == "iphone_owner_clue" || rec.topic == "owner_health_context" {
+                clues.append(OwnerHealthClue(timestampUtc: rec.timestamp, topic: rec.topic, text: rec.text))
+            } else if rec.topic.hasPrefix("bio:"),
+                      let d = rec.text.data(using: .utf8),
+                      let obs = try? JSONDecoder().decode(HealthWindowObservation.self, from: d) {
+                obsByChannel[obs.channel, default: []].append(obs)
+                if obs.isSystemAlert != 0 {
+                    hasActiveSystemAlert = true
+                }
+            }
+        }
+
+        // Deduplicate & sort observations chronologically per channel
+        for (ch, list) in obsByChannel {
+            var seenKeys = Set<String>()
+            let unique = list.filter { item in
+                let key = "\(item.observedAtUtc)|\(item.value)"
+                return seenKeys.insert(key).inserted
+            }
+            obsByChannel[ch] = unique.sorted { a, b in
+                let da = WatchHealthDateParser.parseISO8601(a.observedAtUtc) ?? .distantPast
+                let db = WatchHealthDateParser.parseISO8601(b.observedAtUtc) ?? .distantPast
+                return da < db
+            }
+        }
+
+        clues.sort { a, b in
+            let da = WatchHealthDateParser.parseISO8601(a.timestampUtc) ?? .distantPast
+            let db = WatchHealthDateParser.parseISO8601(b.timestampUtc) ?? .distantPast
+            return da > db
+        }
+
+        let resolvedWear = resolveActiveWearState(persistedWear: latestWear, nowDate: nowDate)
+        var shifts: [HealthChannelShift] = []
+        var latestBioDate: Date?
+        var latestBioIso: String?
+        var strainedNights = 0
+
+        for (ch, sorted) in obsByChannel.sorted(by: { $0.key < $1.key }) {
+            guard let latest = sorted.last else { continue }
+            if let ld = WatchHealthDateParser.parseISO8601(latest.observedAtUtc) {
+                if latestBioDate == nil || ld > latestBioDate! {
+                    latestBioDate = ld
+                    latestBioIso = latest.observedAtUtc
+                }
+            }
+            let prior = Array(sorted.dropLast())
+            let baselinePool = prior.isEmpty ? sorted : prior
+            let mean = baselinePool.map(\.value).reduce(0.0, +) / Double(max(1, baselinePool.count))
+            let delta = latest.value - mean
+            let denom = max(abs(mean), ch == "wrist_temp" ? 0.5 : 1.0)
+            let rel = abs(delta) / denom
+            let notable = Self.isChannelShiftNotable(
+                channel: ch,
+                baselineCount: prior.count,
+                baselineMean: mean,
+                latestValue: latest.value,
+                delta: delta,
+                relativeRatio: rel
+            )
+            shifts.append(
+                HealthChannelShift(
+                    channel: ch,
+                    locusKey: latest.canonicalTopic,
+                    unit: latest.unit,
+                    baselineMean: mean,
+                    baselineCount: prior.count,
+                    latestValue: latest.value,
+                    latestObservedAtUtc: latest.observedAtUtc,
+                    deltaFromBaseline: delta,
+                    relativeShiftRatio: rel,
+                    isNotableShift: notable
+                )
+            )
+
+            if ch == "sleep", prior.count >= 3 {
+                let sleepMean = prior.map(\.value).reduce(0.0, +) / Double(prior.count)
+                for obs in sorted.reversed() {
+                    if obs.value <= sleepMean - 1.2 {
+                        strainedNights += 1
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+
+        shifts.sort { a, b in
+            if a.isNotableShift != b.isNotableShift {
+                return a.isNotableShift && !b.isNotableShift
+            }
+            return a.relativeShiftRatio > b.relativeShiftRatio
+        }
+
+        let establishedChannels = shifts.filter { $0.baselineCount >= 3 }.count
+        let notableCount = shifts.filter(\.isNotableShift).count
+        let rhythmState: HealthRhythmState = {
+            if hasActiveSystemAlert {
+                return .systemAlert
+            }
+            if establishedChannels == 0 {
+                return .establishing
+            }
+            if strainedNights >= 3 || (strainedNights >= 2 && notableCount >= 2) {
+                return .sustainedStrain
+            }
+            if notableCount >= 1 {
+                return .notableShift
+            }
+            return .withinBaseline
+        }()
+
+        let topLocus = hasActiveSystemAlert
+            ? "bio:system_alert"
+            : (shifts.first?.locusKey ?? "bio:sleep")
+        let topScore = shifts.first?.relativeShiftRatio ?? 0.0
+
+        let brief = Self.renderHomeBriefMarkdown(
+            rhythmState: rhythmState,
+            shifts: shifts,
+            clues: clues,
+            wearState: resolvedWear
+        )
+        let prompts = Self.buildSuggestedPrompts(
+            rhythmState: rhythmState,
+            shifts: shifts,
+            clues: clues
+        )
+
+        return HealthCompanionSummary(
+            generationID: info.currentGenerationId,
+            activeHotSlots: info.activeSlotCount,
+            coldRecordCount: info.coldRecordCount,
+            wearState: resolvedWear,
+            rhythmState: rhythmState,
+            consecutiveStrainedNights: strainedNights,
+            topLocusKey: topLocus,
+            topShiftScore: topScore,
+            latestBioObservedAtUtc: latestBioIso,
+            channelShifts: shifts,
+            recentOwnerClues: Array(clues.prefix(3)),
+            homeBriefMarkdown: brief,
+            suggestedPrompts: prompts
+        )
+    }
+
+    private func currentMemory() -> ChronosMemory? {
+        lock.lock()
+        defer { lock.unlock() }
+        return memory
+    }
+
+    private func ensureOrCreateLocalMemory() throws -> ChronosMemory {
+        lock.lock()
+        if let existing = memory {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+        let created = try ChronosMemory(
+            stateDir: syncedStateDirURL.path,
+            tier: .standard,
+            capsuleFormat: .structuredAntiBleed,
+            autoSave: false
+        )
+        lock.lock()
+        if let raced = memory {
+            lock.unlock()
+            created.close()
+            return raced
+        }
+        memory = created
+        lock.unlock()
+        return created
+    }
+
+    private func resolveActiveWearState(
+        persistedWear: WristWearObservation?,
+        nowDate: Date
+    ) -> WristWearState {
+        lock.lock()
+        let snap = activeLiveSnapshot
+        lock.unlock()
+        if let snap,
+           let vu = WatchHealthDateParser.parseISO8601(snap.validUntilUtc),
+           nowDate <= vu {
+            return snap.wearState
+        }
+        if let persistedWear,
+           let obs = WatchHealthDateParser.parseISO8601(persistedWear.observedAtUtc),
+           nowDate.timeIntervalSince(obs) < Double(persistedWear.validTtlSec) {
+            return persistedWear.wearState
+        }
+        return .unknown
+    }
+
+    private static func isChannelShiftNotable(
+        channel: String,
+        baselineCount: Int,
+        baselineMean: Double,
+        latestValue: Double,
+        delta: Double,
+        relativeRatio: Double
+    ) -> Bool {
+        guard baselineCount >= 3 else { return false }
+        switch channel {
+        case "sleep":
+            return delta <= -1.2 || relativeRatio >= 0.20
+        case "hrv":
+            return delta <= -12.0 || relativeRatio >= 0.22
+        case "rhr":
+            return delta >= 6.0 || relativeRatio >= 0.12
+        case "hr":
+            return delta >= 12.0 || relativeRatio >= 0.18
+        case "wrist_temp":
+            return abs(delta) >= 0.30
+        default:
+            return relativeRatio >= 0.20
+        }
+    }
+
+    private static func renderHomeBriefMarkdown(
+        rhythmState: HealthRhythmState,
+        shifts: [HealthChannelShift],
+        clues: [OwnerHealthClue],
+        wearState: WristWearState
+    ) -> String {
+        if shifts.isEmpty {
+            return "戴上 Apple Watch 后，手腕认知核（`ChronosLearnKit`）会在本地增量学习你的睡眠、心率与 HRV 基线，并点对点加密同步至 iPhone。"
+        }
+        let notable = shifts.filter(\.isNotableShift)
+        var lines: [String] = []
+        switch rhythmState {
+        case .establishing:
+            lines.append("**正在建立个人生理基线**：已记录 \(shifts.count) 条生理通道窗口，积累满 3 天日常数据后自动开启个体偏离对比。")
+        case .withinBaseline:
+            lines.append("**今日身体节律平稳**：近期睡眠、静息心率与 HRV 均处于你的个人常态区间内。")
+        case .notableShift, .sustainedStrain, .systemAlert:
+            let highlights = notable.prefix(3).map { s -> String in
+                let sign = s.deltaFromBaseline >= 0 ? "+" : ""
+                return "**\(s.channel.uppercased())** 当前 `\(String(format: "%.1f", s.latestValue))`（个人基线 `\(String(format: "%.1f", s.baselineMean))`，偏移 `\(sign)\(String(format: "%.1f", s.deltaFromBaseline))`）"
+            }
+            lines.append("**检测到个体节律偏移**：" + highlights.joined(separator: "；") + "。")
+        }
+        if let latestClue = clues.first {
+            lines.append("\n> **已结合你的最新生活线索重解释**：「\(latestClue.text)」")
+        }
+        if wearState == .charging {
+            lines.append("\n*手表当前正在充电，戴回手腕后自动恢复采集。*")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func buildSuggestedPrompts(
+        rhythmState: HealthRhythmState,
+        shifts: [HealthChannelShift],
+        clues: [OwnerHealthClue]
+    ) -> [PersonalizedPromptItem] {
+        var out: [PersonalizedPromptItem] = []
+        for s in shifts.filter(\.isNotableShift).prefix(2) {
+            out.append(
+                PersonalizedPromptItem(
+                    id: "shift_\(s.channel)",
+                    category: 3,
+                    explicitWindowDays: 7,
+                    locusKey: s.locusKey,
+                    badge: "\(s.channel.uppercased()) 偏离基线解读",
+                    question: "对比我过去几天的个人基线，最新 \(s.channel) 为 \(String(format: "%.1f", s.latestValue)) \(s.unit)，可能是什么原因？"
+                )
+            )
+        }
+        if let clue = clues.first {
+            out.append(
+                PersonalizedPromptItem(
+                    id: "clue_reinterpret",
+                    category: 4,
+                    explicitWindowDays: 3,
+                    locusKey: "owner_health_context",
+                    badge: "结合最新生活线索归因",
+                    question: "结合我刚补充的线索「\(clue.text)」，今天的生理指标波动应该如何调整作息？"
+                )
+            )
+        }
+        out.append(
+            PersonalizedPromptItem(
+                id: "panorama_review",
+                category: rhythmState == .establishing ? 0 : 5,
+                explicitWindowDays: 7,
+                locusKey: "bio:sleep",
+                badge: "7 日全景个人基线回顾",
+                question: "请汇总我近期在腕记录的睡眠、静息心率、HRV 与手腕温度，做一次全景身体状态解读。"
+            )
+        )
+        return out
+    }
+
+    private static func makeEmptySummary() -> HealthCompanionSummary {
+        HealthCompanionSummary(
+            generationID: 0,
+            activeHotSlots: 0,
+            coldRecordCount: 0,
+            wearState: .unknown,
+            rhythmState: .establishing,
+            consecutiveStrainedNights: 0,
+            topLocusKey: "bio:sleep",
+            topShiftScore: 0.0,
+            latestBioObservedAtUtc: nil,
+            channelShifts: [],
+            recentOwnerClues: [],
+            homeBriefMarkdown: "戴上 Apple Watch 后，手腕认知核会在本地增量学习你的个人生理基线，并点对点加密同步至本机。",
+            suggestedPrompts: [
+                PersonalizedPromptItem(
+                    id: "cold_start_guide",
+                    category: 0,
+                    explicitWindowDays: 0,
+                    locusKey: "bio:hrv",
+                    badge: "Chronos 手腕记忆如何保护隐私？",
+                    question: "Chronos Watch Health 如何在零云端上传的前提下建立我的个人健康基线？"
+                ),
+            ]
+        )
+    }
+}

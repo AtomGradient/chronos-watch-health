@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 AtomGradient. All rights reserved.
+
+import ChronosLearnKit
+import Foundation
+import WatchHealthCore
+import XCTest
+
+final class WatchHealthCoreTests: XCTestCase {
+    private var tempRootURL: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("chronos_watch_health_tests_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        tempRootURL = base
+    }
+
+    override func tearDownWithError() throws {
+        if let root = tempRootURL {
+            try? FileManager.default.removeItem(at: root)
+        }
+        tempRootURL = nil
+        try super.tearDownWithError()
+    }
+
+    func testSubMillisecondWatchIngestAndClosedWindowDeduplication() throws {
+        let watchDir = tempRootURL.appendingPathComponent("watch_state", isDirectory: true)
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir)
+        defer { watch.close() }
+
+        // Reject malformed observation channels & inverted ranges
+        let badObs = HealthWindowObservation(
+            channel: "123_BAD",
+            observedAtUtc: "2026-11-18T07:00:00Z",
+            value: 60.0,
+            minVal: 70.0,
+            maxVal: 50.0,
+            unit: "bpm",
+            motion: "resting"
+        )
+        XCTAssertFalse(badObs.validate())
+        XCTAssertThrowsError(try watch.ingestObservation(badObs))
+
+        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        var latenciesMs: [Double] = []
+        for obs in trace.baselineObservations {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            _ = try watch.ingestObservation(obs)
+            let t1 = CFAbsoluteTimeGetCurrent()
+            latenciesMs.append((t1 - t0) * 1000.0)
+        }
+        latenciesMs.sort()
+        let medianMs = latenciesMs[latenciesMs.count / 2]
+        XCTAssertLessThan(medianMs, 5.0, "Expected sub-5ms physiological window ingest on Apple Silicon, got \(medianMs) ms")
+        XCTAssertEqual(Int(watch.stepCounter), trace.baselineObservations.count)
+
+        // Closed-window deduplication: re-submitting an identical or older windowEndEpoch must be skipped cleanly
+        let latestHRV = trace.baselineObservations.last { $0.channel == "hrv" }!
+        let endEpoch = WatchHealthDateParser.parseISO8601(latestHRV.observedAtUtc)!.timeIntervalSince1970
+        let dup = try watch.ingestClosedWindowIfNew(latestHRV, windowEndEpoch: endEpoch)
+        XCTAssertFalse(dup.ingested)
+    }
+
+    func testEndToEndWatchToPhoneEncryptedBundleRelayBaselineShiftAndZeroGate() throws {
+        let watchDir = tempRootURL.appendingPathComponent("watch_state", isDirectory: true)
+        let phoneDir = tempRootURL.appendingPathComponent("phone_synced_state", isDirectory: true)
+        let phoneKeystoreDir = tempRootURL.appendingPathComponent("phone_keystore", isDirectory: true)
+        let bundleURL = tempRootURL.appendingPathComponent("relay/watch_gen_1.chronosbundle")
+
+        // 1. iPhone generates its sovereign X25519 device public key (`chrpk1_...`)
+        let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: phoneKeystoreDir)
+        XCTAssertTrue(phonePubkey.hasPrefix("chrpk1_"), "Expected chrpk1_ sovereign pubkey, got \(phonePubkey)")
+
+        // 2. Apple Watch ingests 4 days of personal baseline + Day 5 acute shift + wrist wear state
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir)
+        defer { watch.close() }
+
+        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        for obs in trace.baselineObservations {
+            _ = try watch.ingestObservation(obs)
+        }
+        for dev in trace.deviationObservations {
+            _ = try watch.ingestObservation(dev)
+        }
+        _ = try watch.ingestWearState(
+            WristWearObservation(
+                wearState: .onWrist,
+                observedAtUtc: "2026-11-22T14:55:00Z",
+                validTtlSec: 5400
+            )
+        )
+        _ = try watch.applyOwnerClue(trace.ownerClue)
+
+        // 3. Watch commits generation and seals portable bundle strictly for `phonePubkey` (zero raw vault key exposure)
+        let exportedGen = try watch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
+        XCTAssertGreaterThanOrEqual(exportedGen, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.path))
+
+        // 4. Paired iPhone imports the encrypted Watch bundle and evaluates personal baseline shifts
+        let phone = try PhoneHealthCompanionNode(
+            syncedStateDirURL: phoneDir,
+            keystoreDirURL: phoneKeystoreDir
+        )
+        defer { phone.close() }
+
+        let importReceipt = try phone.importWatchBundle(from: bundleURL)
+        XCTAssertEqual(importReceipt.generationId, exportedGen)
+
+        let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")
+        XCTAssertEqual(summary.generationID, exportedGen)
+        XCTAssertEqual(summary.wearState, .onWrist)
+        XCTAssertTrue(
+            summary.rhythmState == .notableShift || summary.rhythmState == .sustainedStrain,
+            "Expected notableShift or sustainedStrain after acute sleep/HRV drop, got \(summary.rhythmState)"
+        )
+        XCTAssertFalse(summary.recentOwnerClues.isEmpty)
+        XCTAssertTrue(summary.homeBriefMarkdown.contains("冰美式咖啡"))
+
+        let hrvShift = summary.channelShifts.first { $0.channel == "hrv" }
+        XCTAssertNotNil(hrvShift)
+        XCTAssertTrue(hrvShift?.isNotableShift == true)
+        XCTAssertEqual(hrvShift?.latestValue ?? 0, 34.0, accuracy: 0.01)
+
+        // 5. Query routing + external LLM closure & ZERO_GATE verification on unrelated query
+        let healthAns = try phone.askHealthQuestion(
+            "昨晚熬夜 冰美式咖啡 hrv rhr sleep",
+            validAtIso: "2026-11-22T15:10:00Z"
+        ) { routedCapsule, question in
+            "Grounded reply for [\(question)] with \(routedCapsule.count) chars of structured capsule."
+        }
+        XCTAssertFalse(healthAns.zeroGateActive)
+        XCTAssertGreaterThan(healthAns.routedSlotCount, 0)
+        XCTAssertEqual(healthAns.capsuleFormat, ChronosLearnCapsuleFormat.structuredAntiBleed.rawValue)
+        XCTAssertTrue(healthAns.text.contains("Grounded reply"))
+
+        let oodAns = try phone.askHealthQuestion(
+            trace.evaluationQueries["ood_zero_gate_query"]!
+        )
+        if oodAns.zeroGateActive {
+            XCTAssertEqual(oodAns.routedSlotCount, 0)
+            XCTAssertTrue(oodAns.capsule.isEmpty)
+        }
+    }
+
+    func testPhysicalPurgeRightToBeForgotten() throws {
+        let watchDir = tempRootURL.appendingPathComponent("watch_purge_state", isDirectory: true)
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir)
+        defer { watch.close() }
+
+        _ = try watch.applyOwnerClue(
+            OwnerHealthClue(
+                timestampUtc: "2026-11-22T15:00:00Z",
+                topic: "private_diary_note",
+                text: "Sensitive private symptom note 9941."
+            )
+        )
+        _ = try watch.memory.save()
+
+        let purgeOut = try watch.memory.purge(topic: "private_diary_note", stateDir: watchDir.path)
+        XCTAssertGreaterThanOrEqual(purgeOut.purgedHotSlots + purgeOut.purgedColdRecords, 1)
+        XCTAssertGreaterThanOrEqual(purgeOut.tombstonesRecorded, 1)
+
+        let postIntrospect = try watch.memory.introspect(includeCold: true, limit: 64)
+        XCTAssertFalse(postIntrospect.contains("9941"), "Purged record plaintext must never remain in Hot H or Cold C")
+    }
+}

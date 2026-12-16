@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 AtomGradient. All rights reserved.
+
+import ActivityKit
+import ChronosLearnKit
+import Foundation
+import SwiftUI
+import UIKit
+@preconcurrency import UserNotifications
+import WatchConnectivity
+#if canImport(WatchHealthCore)
+import WatchHealthCore
+#endif
+
+@MainActor
+final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDelegate, UNUserNotificationCenterDelegate {
+    static let shared = PhoneHealthCompanionManager()
+
+    @Published var syncedGeneration: Int = 0
+    @Published var activeHotSlots: Int = 0
+    @Published var coldRecordCount: Int = 0
+    @Published var topLocusKey: String = "bio:sleep"
+    @Published var topShiftScore: Double = 0.0
+    @Published var attentionLevel: Int = 0
+    @Published var rhythmState: HealthRhythmState = .establishing
+    @Published var consecutiveStrainedNights: Int = 0
+    @Published var guardianState: PhoneGuardianState = .waitingFirstSync
+    @Published var wristWearState: WristWearState = .unknown
+    @Published var activeUnexpiredBioLoci: Int = 0
+    @Published var latestBioObservedDate: Date? = nil
+    @Published var liveTodaySteps: Int? = nil
+    @Published var liveTodayActiveKcal: Int? = nil
+    @Published var silentStatusText: String = "ChronosLearnKit 纯内存/CPU 静默守护中"
+    @Published var latestSilentSummary: String = "戴上 Apple Watch 或点击「注入 5 日手腕记忆接力演示」，体验零云端上传的跨设备加密生理记忆学习。"
+    @Published var personalizedPrompts: [PersonalizedPromptItem] = []
+    @Published var routedAnswerMarkdown: String = ""
+    @Published var routedCapsulePreview: String = ""
+    @Published var routedSlotCount: Int = 0
+    @Published var zeroGateActive: Bool = false
+    @Published var ownerClueInput: String = ""
+    @Published var clueFeedbackBanner: String? = nil
+    @Published var showInsightSheet: Bool = false
+    @Published var isSimulatingDemo: Bool = false
+    @Published var errorMessage: String? = nil
+
+    private var phoneNode: PhoneHealthCompanionNode?
+
+    override private init() {
+        super.init()
+    }
+
+    private static func appSupportDir() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ChronosPulsePhone", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    private static func syncedStateDir() -> URL {
+        appSupportDir().appendingPathComponent("synced_personal_health", isDirectory: true)
+    }
+
+    private func ensureNode() throws -> PhoneHealthCompanionNode {
+        if let existing = phoneNode {
+            return existing
+        }
+        let node = try PhoneHealthCompanionNode(syncedStateDirURL: Self.syncedStateDir())
+        phoneNode = node
+        return node
+    }
+
+    func bootstrapServices() {
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .provisional]) { _, _ in }
+
+        if WCSession.isSupported() {
+            let s = WCSession.default
+            s.delegate = self
+            s.activate()
+        }
+        refreshSummaryFromLocalState()
+    }
+
+    /// 1-Tap Simulator / No-Hardware Demo:
+    /// Simulates an Apple Watch learning 5 days of physiological windows, sealing a zero-raw-key portable bundle
+    /// exclusively for this iPhone's sovereign `X25519` public key (`chrpk1_...`), and importing it on iPhone.
+    func runSimulatedWatchToPhoneRelayDemo() async {
+        guard !isSimulatingDemo else { return }
+        isSimulatingDemo = true
+        errorMessage = nil
+        defer { isSimulatingDemo = false }
+
+        do {
+            let simWatchDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("sim_watch_\(UUID().uuidString)", isDirectory: true)
+            let bundleURL = simWatchDir.appendingPathComponent("watch_gen_demo.chronosbundle")
+            defer { try? FileManager.default.removeItem(at: simWatchDir) }
+
+            let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey()
+            let simWatch = try WatchHealthLearnerNode(stateDirURL: simWatchDir)
+            let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+            for obs in trace.baselineObservations {
+                _ = try simWatch.ingestObservation(obs)
+            }
+            for dev in trace.deviationObservations {
+                _ = try simWatch.ingestObservation(dev)
+            }
+            _ = try simWatch.ingestWearState(
+                WristWearObservation(
+                    wearState: .onWrist,
+                    observedAtUtc: WatchHealthDateParser.formatUTC(),
+                    validTtlSec: 5400
+                )
+            )
+            _ = try simWatch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
+            simWatch.close()
+
+            let node = try ensureNode()
+            let receipt = try node.importWatchBundle(from: bundleURL)
+            syncedGeneration = Int(receipt.generationId)
+            guardianState = .synced
+            silentStatusText = "已通过 X25519 零裸钥封包同步第 \(receipt.generationId) 代认知"
+            refreshSummaryFromLocalState()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func submitSubjectiveClue(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let node = try ensureNode()
+            let clue = OwnerHealthClue(
+                timestampUtc: WatchHealthDateParser.formatUTC(),
+                topic: "owner_health_context",
+                text: trimmed
+            )
+            let result = try node.applyLocalClueAndPrepareWatchRelay(clue)
+            ownerClueInput = ""
+            clueFeedbackBanner = "线索已加密入账并重解释历史生理记忆"
+
+            if WCSession.isSupported(), WCSession.default.activationState == .activated {
+                var ctx = WCSession.default.applicationContext
+                ctx[WatchHealthConstants.ownerClueMessageKey] = result.watchWireJSON
+                try? WCSession.default.updateApplicationContext(ctx)
+                if WCSession.default.isReachable {
+                    WCSession.default.sendMessage(
+                        [WatchHealthConstants.ownerClueMessageKey: result.watchWireJSON],
+                        replyHandler: nil,
+                        errorHandler: nil
+                    )
+                }
+            }
+            refreshSummaryFromLocalState()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Routes `question` through `ChronosLearnKit` (`capsuleFormat = .structuredAntiBleed = 3`).
+    /// Users can plug in any 3-line external or local LLM closure `(capsule, question) -> answer`.
+    func askMemoryGroundedInsight(question: String) {
+        do {
+            let node = try ensureNode()
+            let summary = try node.analyzePersonalBaseline()
+            let ans = try node.askHealthQuestion(question) { routedCapsule, q in
+                Self.synthesizeDeterministicInsight(
+                    question: q,
+                    routedCapsule: routedCapsule,
+                    summary: summary
+                )
+            }
+            routedSlotCount = Int(ans.routedSlotCount)
+            zeroGateActive = ans.zeroGateActive
+            routedCapsulePreview = ans.capsule
+            routedAnswerMarkdown = ans.zeroGateActive
+                ? "**ZERO_GATE 零记忆门控已触发**：该问题与你的个人生理记忆无关，ChronosLearnKit 注入了 `0` 个健康记忆槽位，确保隐私零串槽泄漏。"
+                : ans.text
+            showInsightSheet = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func refreshSummaryFromLocalState() {
+        do {
+            let node = try ensureNode()
+            let summary = try node.analyzePersonalBaseline()
+            syncedGeneration = Int(summary.generationID)
+            activeHotSlots = Int(summary.activeHotSlots)
+            coldRecordCount = Int(summary.coldRecordCount)
+            wristWearState = summary.wearState
+            rhythmState = summary.rhythmState
+            consecutiveStrainedNights = summary.consecutiveStrainedNights
+            topLocusKey = summary.topLocusKey
+            topShiftScore = summary.topShiftScore
+            activeUnexpiredBioLoci = summary.channelShifts.count
+            latestSilentSummary = summary.homeBriefMarkdown
+            personalizedPrompts = summary.suggestedPrompts
+            if let iso = summary.latestBioObservedAtUtc {
+                latestBioObservedDate = WatchHealthDateParser.parseISO8601(iso)
+            }
+            if summary.generationID > 0 {
+                guardianState = .synced
+            }
+            attentionLevel = (summary.rhythmState == .notableShift || summary.rhythmState == .sustainedStrain || summary.rhythmState == .systemAlert) ? 1 : 0
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func synthesizeDeterministicInsight(
+        question: String,
+        routedCapsule: String,
+        summary: HealthCompanionSummary
+    ) -> String {
+        var md: [String] = []
+        md.append("### Chronos 端侧记忆路由解读")
+        md.append("已针对问题「**\(question)**」从加密 `H/C` 认知核检索出防串槽结构化记忆胶囊（`capsuleFormat = 3`）。")
+        let notable = summary.channelShifts.filter(\.isNotableShift)
+        if !notable.isEmpty {
+            md.append("\n#### 个体基线偏离摘要")
+            for s in notable {
+                let sign = s.deltaFromBaseline >= 0 ? "+" : ""
+                md.append("- **\(s.channel.uppercased())**：最新 `\(String(format: "%.1f", s.latestValue)) \(s.unit)` vs 个人基线 `\(String(format: "%.1f", s.baselineMean))`（`\(sign)\(String(format: "%.1f", s.deltaFromBaseline))`）")
+            }
+        }
+        if let clue = summary.recentOwnerClues.first {
+            md.append("\n#### 关联主观生活线索")
+            md.append("> \(clue.text)")
+        }
+        md.append("\n> *提示：你可在 `PhoneHealthCompanionNode.askHealthQuestion(_:externalLLM:)` 中用 3 行闭包接入 `ChronosInferKit` 本地模型或任意自定义推理引擎。*")
+        return md.joined(separator: "\n")
+    }
+
+    // MARK: - WCSessionDelegate
+
+    nonisolated func session(
+        _ session: WCSession,
+        activationDidCompleteWith activationState: WCSessionActivationState,
+        error: Error?
+    ) {
+        guard activationState == .activated else { return }
+        let received = session.receivedApplicationContext
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let phonePub = try? PhoneHealthCompanionNode.devicePublicKey() {
+                var ctx = WCSession.default.applicationContext
+                ctx[WatchHealthConstants.phonePubkeyContextKey] = phonePub
+                try? WCSession.default.updateApplicationContext(ctx)
+            }
+            self.consumeLiveContext(received)
+        }
+    }
+
+    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+
+    nonisolated func sessionDidDeactivate(_ session: WCSession) {
+        session.activate()
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        let snapJSON = applicationContext[WatchHealthConstants.liveSnapshotContextKey] as? String
+        Task { @MainActor [weak self] in
+            if let snapJSON { self?.applyIncomingSnapshotJSON(snapJSON) }
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        let snapJSON = message[WatchHealthConstants.liveSnapshotContextKey] as? String
+        Task { @MainActor [weak self] in
+            if let snapJSON { self?.applyIncomingSnapshotJSON(snapJSON) }
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        let stagingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wc_recv_\(UUID().uuidString).chronosbundle")
+        try? FileManager.default.copyItem(at: file.fileURL, to: stagingURL)
+        let sealedMode = (file.metadata?["sealed_mode"] as? String) ?? "peer_pubkey"
+
+        Task { @MainActor [weak self] in
+            defer { try? FileManager.default.removeItem(at: stagingURL) }
+            guard let self else { return }
+            do {
+                let node = try self.ensureNode()
+                let pass: String? = (sealedMode == "lineage_passphrase") ? WatchHealthConstants.lineageID : nil
+                let receipt = try node.importWatchBundle(from: stagingURL, passphrase: pass)
+                self.syncedGeneration = Int(receipt.generationId)
+                self.guardianState = .synced
+                self.silentStatusText = "已验签同步手表第 \(receipt.generationId) 代加密认知包"
+                self.refreshSummaryFromLocalState()
+
+                if WCSession.isSupported(), WCSession.default.activationState == .activated {
+                    var ctx = WCSession.default.applicationContext
+                    ctx[WatchHealthConstants.phoneAckGenContextKey] = Int(receipt.generationId)
+                    try? WCSession.default.updateApplicationContext(ctx)
+                }
+            } catch {
+                self.guardianState = .rejected
+                self.errorMessage = "导入手表认知包失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func consumeLiveContext(_ ctx: [String: Any]) {
+        if let snapJSON = ctx[WatchHealthConstants.liveSnapshotContextKey] as? String {
+            applyIncomingSnapshotJSON(snapJSON)
+        }
+    }
+
+    private func applyIncomingSnapshotJSON(_ json: String) {
+        guard let data = json.data(using: .utf8),
+              let snap = try? JSONDecoder().decode(WristLiveSnapshot.self, from: data),
+              let node = try? ensureNode() else {
+            return
+        }
+        if node.applyLiveSnapshot(snap) {
+            wristWearState = snap.wearState
+            liveTodaySteps = snap.todaySteps
+            liveTodayActiveKcal = snap.todayActiveKcal.map { Int($0) }
+        }
+    }
+}

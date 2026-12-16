@@ -1,0 +1,126 @@
+name: ChronosWatchHealthApp
+options:
+  bundleIdPrefix: com.atomgradient
+  deploymentTarget:
+    iOS: "18.0"
+    watchOS: "10.0"
+  xcodeVersion: "16.0"
+
+packages:
+  ChronosAppleSDK:
+    url: https://github.com/AtomGradient/chronos-kit.git
+    from: "0.6.15"
+
+schemes:
+  ChronosPulse:
+    build:
+      targets:
+        ChronosPulse: all
+    run:
+      config: Debug
+  ChronosPulseWatch:
+    build:
+      targets:
+        ChronosPulseWatch: all
+    run:
+      config: Debug
+
+targets:
+  ChronosPulse:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/WatchHealthCore
+      - path: iOSApp/Sources
+      - path: iOSApp/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: iOSApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: iOSApp/ChronosPulse.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.9"
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    dependencies:
+      - package: ChronosAppleSDK
+        product: ChronosLearnKit
+      - target: ChronosPulseIOSWidget
+        embed: true
+      - sdk: ActivityKit.framework
+      - sdk: HealthKit.framework
+      - sdk: WatchConnectivity.framework
+      - sdk: WidgetKit.framework
+      - sdk: UserNotifications.framework
+
+  ChronosPulseIOSWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Sources/WatchHealthCore/PulseLiveActivityAttributes.swift
+      - path: iOSWidget/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.widget
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: iOSWidget/Info.plist
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: true
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+
+  ChronosPulseWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: Sources/WatchHealthCore
+      - path: WatchApp/Sources
+      - path: WatchApp/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.watchkitapp
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: WatchApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: WatchApp/ChronosPulseWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: true
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    dependencies:
+      - package: ChronosAppleSDK
+        product: ChronosLearnKit
+      - target: ChronosPulseWatchWidget
+        embed: true
+      - sdk: HealthKit.framework
+      - sdk: CoreMotion.framework
+      - sdk: WatchConnectivity.framework
+      - sdk: WidgetKit.framework
+
+  ChronosPulseWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: WatchWidget/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.watchkitapp.widget
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: WatchWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: WatchWidget/ChronosPulseWatchWidget.entitlements
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: true
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
