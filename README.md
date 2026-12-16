@@ -15,24 +15,6 @@
 
 `chronos-watch-health` 展示了如何仅依赖 `~1.5 MiB` 零大模型推理依赖的 [`ChronosLearnKit`](https://github.com/AtomGradient/chronos-kit) 在手腕穿戴设备上实现**亚毫秒级增量学习、主观线索跨跳重解释（Causal Reinterpretation）、`X25519` 零裸密钥跨设备加密迁移**以及**防串槽结构化记忆胶囊路由（`ZERO_GATE`）**。
 
-```mermaid
-flowchart LR
-    subgraph Watch["Apple Watch (watchOS 10+)"]
-        HK["HealthKit 闭合生理窗口<br/>(Sleep / RHR / HRV / HR / Temp)"] --> WN["WatchHealthLearnerNode<br/>(ChronosMemory)"]
-        WN -->|"亚毫秒加密入账"| WHC["Hot H / Paged Cold C<br/>(AEAD Vault)"]
-        WHC -->|"exportBundle(peerPubkey: chrpk1_...)"| BND["零裸密钥便携包<br/>(.chronosbundle)"]
-    end
-
-    BND -->|"WCSession.transferFile<br/>点对点加密投递"| PN
-
-    subgraph Phone["Paired iPhone (iOS 18+)"]
-        PN["PhoneHealthCompanionNode<br/>(importBundle)"] --> PHC["Synced Hot H / Cold C"]
-        CLUE["用户主观生活线索<br/>(如：熬夜 / 浓咖啡 / 训练)"] -->|"remember + replay"| PHC
-        PHC -->|"analyzePersonalBaseline()"| BRIEF["个体基线偏离评估 & 锁屏卡片"]
-        PHC -->|"askHealthQuestion() + ZERO_GATE"| LLM["结构化防串槽记忆胶囊 (Format=3)<br/>可 3 行闭包接入本地或外部 LLM"]
-    end
-```
-
 ### 核心特性 / Highlights
 
 1. **零私有依赖**：`Package.swift` 100% 绑定公网 SwiftPM `https://github.com/AtomGradient/chronos-kit.git`（`from: "0.6.15"`，`ChronosLearnKit`）。
