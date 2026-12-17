@@ -74,6 +74,12 @@ let answer = try phone.askHealthQuestion("熬夜和冰美式咖啡对我的 HRV 
 
 如需在本地彻底删除指定记录，可按 [`Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift`](../Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift) 中的示例调用 `ChronosMemory.purge(...)`。
 
+在中国大陆网络环境下拉取本地 Chronos 模型（通过 `ChronosInferKit`、`chronos-cli` 或 Python `from_pretrained`）时，可切换至[魔搭 ModelScope 镜像](https://modelscope.cn/organization/AtomGradIent)（或通过 `CHRONOS_MODEL_BASE_URL` 指定自定义地址）：
+
+```bash
+export CHRONOS_MODEL_MIRROR=modelscope
+```
+
 ## 目录结构
 
 - `Package.swift` — SwiftPM 包配置，依赖 `AtomGradient/chronos-kit`（`ChronosLearnKit`）。

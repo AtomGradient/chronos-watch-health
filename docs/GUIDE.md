@@ -74,6 +74,12 @@ let answer = try phone.askHealthQuestion("How did late work and coffee affect my
 
 To permanently delete matching records on device, use `ChronosMemory.purge(...)` as shown in [`Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift`](../Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift).
 
+When downloading local Chronos models (`ChronosInferKit`, `chronos-cli`, or Python `from_pretrained`) in Mainland China, switch to the [ModelScope mirror](https://modelscope.cn/organization/AtomGradIent) (or set a custom `CHRONOS_MODEL_BASE_URL`):
+
+```bash
+export CHRONOS_MODEL_MIRROR=modelscope
+```
+
 ## Repository Layout
 
 - `Package.swift` — SwiftPM manifest depending on `AtomGradient/chronos-kit` (`ChronosLearnKit`).

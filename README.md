@@ -33,6 +33,7 @@ Run the `ChronosPulse` scheme on any iOS Simulator and tap **Inject 5-Day Wrist 
 
 ## Documentation
 
+- **Mainland China model mirror**: When pairing the iPhone companion with local Chronos models, set `export CHRONOS_MODEL_MIRROR=modelscope` ([ModelScope organization](https://modelscope.cn/organization/AtomGradIent)).
 - [Extended Guide & API Reference](docs/GUIDE.md) — command-line `xcodebuild` commands for iOS and watchOS, physical device signing, Swift API examples, and directory layout. Point your coding agent at [`docs/GUIDE.md`](docs/GUIDE.md) and [`Package.swift`](Package.swift) if you are adapting this code into your own app.
 
 ## License

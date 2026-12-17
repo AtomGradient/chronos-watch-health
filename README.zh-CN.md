@@ -33,6 +33,7 @@ open ChronosWatchHealthApp.xcodeproj
 
 ## 扩展文档
 
+- **中国大陆模型镜像（魔搭 ModelScope）**：在 iPhone 或 Mac 端配合本地 Chronos 模型运行时，可先设置 `export CHRONOS_MODEL_MIRROR=modelscope` 从[魔搭 ModelScope 组织空间](https://modelscope.cn/organization/AtomGradIent)下载模型。
 - [构建指南与代码参考](docs/GUIDE.zh-CN.md) — iOS 与 watchOS 命令行编译、真机签名配置、核心 Swift 接口用法与目录结构。若你使用编程 Agent 二次开发，可直接让其阅读 [`docs/GUIDE.zh-CN.md`](docs/GUIDE.zh-CN.md) 与 [`Package.swift`](Package.swift)。
 
 ## 开源协议
