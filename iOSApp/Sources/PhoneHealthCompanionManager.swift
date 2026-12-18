@@ -360,7 +360,9 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             isStreamingInsight = true
             showInsightSheet = true
 
-            activeInsightTask = Task.detached(priority: .userInitiated) { [weak self] in
+            // Execute native C++ ChronosInferKit / ChronosLearnKit streaming on an 8 MiB stack thread
+            // rather than Swift Concurrency's 512 KiB cooperative thread stack on physical iOS devices.
+            let worker = Thread { [weak self] in
                 do {
                     let outcome = try node.streamHealthQuestion(
                         question,
@@ -374,15 +376,18 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
                             }
                         },
                         onToken: { piece in
-                            if Task.isCancelled { return false }
-                            Task { @MainActor [weak self] in
-                                guard let self, self.activeInsightTokenSeq == turnSeq else { return }
+                            var keepGoing = true
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, self.activeInsightTokenSeq == turnSeq else {
+                                    keepGoing = false
+                                    return
+                                }
                                 self.routedAnswerMarkdown += piece
                             }
-                            return true
+                            return keepGoing
                         }
                     )
-                    await MainActor.run { [weak self] in
+                    DispatchQueue.main.async { [weak self] in
                         guard let self, self.activeInsightTokenSeq == turnSeq else { return }
                         if self.routedAnswerMarkdown.isEmpty {
                             self.routedAnswerMarkdown = outcome.answerText
@@ -394,13 +399,17 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
                         self.isStreamingInsight = false
                     }
                 } catch {
-                    await MainActor.run { [weak self] in
+                    DispatchQueue.main.async { [weak self] in
                         guard let self, self.activeInsightTokenSeq == turnSeq else { return }
                         self.isStreamingInsight = false
                         self.errorMessage = error.localizedDescription
                     }
                 }
             }
+            worker.name = "com.atomgradient.chronospulse.stream-8mb"
+            worker.stackSize = 8 * 1024 * 1024
+            worker.qualityOfService = .userInitiated
+            worker.start()
         } catch {
             isStreamingInsight = false
             errorMessage = error.localizedDescription

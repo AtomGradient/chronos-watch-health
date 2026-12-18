@@ -251,10 +251,17 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             return existing
         }
         localInferSession?.close()
+        #if os(iOS)
+        let maxSeq: Int32 = 1536
+        let useMetal = false
+        #else
+        let maxSeq: Int32 = 2048
+        let useMetal = true
+        #endif
         let sess = try ChronosInferSession(
             modelPath: resolvedDir,
-            maxSeqTokens: 2048,
-            preferMetal: true
+            maxSeqTokens: maxSeq,
+            preferMetal: useMetal
         )
         try? sess.configureSampling(
             temperature: 0.2,
