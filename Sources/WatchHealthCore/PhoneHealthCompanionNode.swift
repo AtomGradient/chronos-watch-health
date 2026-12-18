@@ -252,7 +252,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         }
         localInferSession?.close()
         #if os(iOS)
-        let maxSeq: Int32 = 1536
+        let maxSeq: Int32 = 2048
         let useMetal = false
         #else
         let maxSeq: Int32 = 2048
@@ -438,6 +438,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         knownAtIso: String? = nil,
         routeMode: ChronosLearnRoutingMode = .eventHistory,
         maxSlots: Int32 = 6,
+        maxNewTokens: Int32 = 640,
         explicitModelDir: String? = nil,
         fallbackTokenDelayMs: UInt32 = 18,
         onRouteReady: ((ChronosMemoryAnswer) -> Void)? = nil,
@@ -474,14 +475,14 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         if let infer = inferSession {
             let promptQuestion: String
             if routed.zeroGateActive {
-                promptQuestion = "请简明自然地回答以下问题：\(question)"
+                promptQuestion = "请用清晰精炼的中文完整回答以下问题（约 150-250 字，确保结尾完整）：\(question)"
             } else {
-                promptQuestion = "你是一位温和、专业的个人健康助手。请结合提供的个人生理记录与生活线索，用清晰自然的中文直接解读问题（避免罗列内部字段名）：\(question)"
+                promptQuestion = "你是一位温和、专业的个人健康助手。请结合提供的个人生理记录与生活线索，用清晰精炼的中文完整解读问题（约 200-300 字，包含关键偏移结论与简短恢复建议，避免罗列内部字段名，确保句子完整收尾）：\(question)"
             }
             let out = try infer.answer(
                 question: promptQuestion,
                 routedCapsule: routed.zeroGateActive ? nil : routed.capsule,
-                maxNewTokens: 256,
+                maxNewTokens: max(128, maxNewTokens),
                 onToken: { _, _, piece in
                     onToken(piece)
                 }
