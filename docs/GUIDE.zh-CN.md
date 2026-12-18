@@ -41,9 +41,14 @@ xcodebuild -project ChronosWatchHealthApp.xcodeproj \
 import ChronosLearnKit
 import WatchHealthCore
 
-let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey()
+// 在 iOS / watchOS 沙盒中，启动时先将 CHRONOS_KEYSTORE_DIR 指向容器内可写目录：
+let keystoreURL = try WatchHealthKeystore.prepare(
+    explicit: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ChronosPulseKeystore", isDirectory: true)
+)
+let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: keystoreURL)
 
-let watch = try WatchHealthLearnerNode(stateDirURL: watchStateURL)
+let watch = try WatchHealthLearnerNode(stateDirURL: watchStateURL, keystoreDirURL: keystoreURL)
 try watch.ingestObservation(
     HealthWindowObservation(
         channel: "hrv",
@@ -62,7 +67,7 @@ let generation = try watch.commitAndExportBundle(to: bundleURL, peerPhonePubkey:
 [`Sources/WatchHealthCore/PhoneHealthCompanionNode.swift`](../Sources/WatchHealthCore/PhoneHealthCompanionNode.swift) 验签解封手表数据包，在 CPU 上计算多日个体基线偏移，并将相关历史记录传入模型推理闭包（无关问题自动跳过健康记录注入）：
 
 ```swift
-let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneStateURL)
+let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneStateURL, keystoreDirURL: keystoreURL)
 try phone.importWatchBundle(from: bundleURL)
 
 let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")

@@ -41,9 +41,14 @@ xcodebuild -project ChronosWatchHealthApp.xcodeproj \
 import ChronosLearnKit
 import WatchHealthCore
 
-let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey()
+// On iOS/watchOS sandboxes, bind CHRONOS_KEYSTORE_DIR to a writable container subdirectory before opening ChronosMemory:
+let keystoreURL = try WatchHealthKeystore.prepare(
+    explicit: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ChronosPulseKeystore", isDirectory: true)
+)
+let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: keystoreURL)
 
-let watch = try WatchHealthLearnerNode(stateDirURL: watchStateURL)
+let watch = try WatchHealthLearnerNode(stateDirURL: watchStateURL, keystoreDirURL: keystoreURL)
 try watch.ingestObservation(
     HealthWindowObservation(
         channel: "hrv",
@@ -62,7 +67,7 @@ let generation = try watch.commitAndExportBundle(to: bundleURL, peerPhonePubkey:
 [`Sources/WatchHealthCore/PhoneHealthCompanionNode.swift`](../Sources/WatchHealthCore/PhoneHealthCompanionNode.swift) imports the watch bundle, computes deviations from the user's multi-day baseline on CPU, and passes relevant memory entries (or nothing when a question is unrelated to health history) into your model callback:
 
 ```swift
-let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneStateURL)
+let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneStateURL, keystoreDirURL: keystoreURL)
 try phone.importWatchBundle(from: bundleURL)
 
 let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")

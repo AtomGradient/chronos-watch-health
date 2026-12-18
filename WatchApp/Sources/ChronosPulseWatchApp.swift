@@ -10,7 +10,12 @@ import WatchKit
 @main
 struct ChronosPulseWatchApp: App {
     @WKApplicationDelegateAdaptor(WatchAppDelegate.self) var appDelegate
-    @StateObject private var manager = WatchHealthLearnerManager.shared
+    @StateObject private var manager: WatchHealthLearnerManager
+
+    init() {
+        WatchHealthLearnerManager.configureSandboxEnvironment()
+        _manager = StateObject(wrappedValue: WatchHealthLearnerManager.shared)
+    }
 
     var body: some Scene {
         WindowGroup {

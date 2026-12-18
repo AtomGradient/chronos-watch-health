@@ -37,10 +37,23 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
     private var observersInstalled = false
 
     override private init() {
+        Self.configureSandboxEnvironment()
         super.init()
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
         hydrateCachedMetadataFromDefaults()
         activateWatchConnectivity()
+    }
+
+    @discardableResult
+    nonisolated static func keystoreDir() -> URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ChronosPulseWatchKeystore", isDirectory: true)
+        _ = try? WatchHealthKeystore.prepare(explicit: dir)
+        return dir
+    }
+
+    nonisolated static func configureSandboxEnvironment() {
+        _ = keystoreDir()
     }
 
     private static func appSupportDir() -> URL {
@@ -64,7 +77,12 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         if let existing = learnerNode {
             return existing
         }
-        let node = try WatchHealthLearnerNode(stateDirURL: Self.stateDir())
+        let ks = Self.keystoreDir()
+        _ = try WatchHealthKeystore.prepare(explicit: ks)
+        let node = try WatchHealthLearnerNode(
+            stateDirURL: Self.stateDir(),
+            keystoreDirURL: ks
+        )
         learnerNode = node
         currentGeneration = Int(node.currentGenerationID)
         stepCounter = Int(node.stepCounter)
@@ -326,7 +344,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         let session = WCSession.default
         var ctx = session.applicationContext
         ctx[WatchHealthConstants.liveSnapshotContextKey] = json
-        if let watchPub = try? WatchHealthLearnerNode.devicePublicKey() {
+        if let watchPub = try? WatchHealthLearnerNode.devicePublicKey(keystoreDir: Self.keystoreDir()) {
             ctx[WatchHealthConstants.watchPubkeyContextKey] = watchPub
         }
         try? session.updateApplicationContext(ctx)
@@ -481,7 +499,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.consumeIncomingContext(received)
-            if let watchPub = try? WatchHealthLearnerNode.devicePublicKey() {
+            if let watchPub = try? WatchHealthLearnerNode.devicePublicKey(keystoreDir: Self.keystoreDir()) {
                 var ctx = WCSession.default.applicationContext
                 ctx[WatchHealthConstants.watchPubkeyContextKey] = watchPub
                 try? WCSession.default.updateApplicationContext(ctx)

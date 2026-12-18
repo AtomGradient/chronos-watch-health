@@ -165,4 +165,55 @@ final class WatchHealthCoreTests: XCTestCase {
         let postIntrospect = try watch.memory.introspect(includeCold: true, limit: 64)
         XCTAssertFalse(postIntrospect.contains("9941"), "Purged record plaintext must never remain in Hot H or Cold C")
     }
+
+    func testReadOnlySandboxHomeUsesExplicitWritableKeystoreWithoutEperm() throws {
+        let oldHome = Darwin.getenv("HOME").flatMap { String(validatingUTF8: $0) }
+        let oldKs = Darwin.getenv("CHRONOS_KEYSTORE_DIR").flatMap { String(validatingUTF8: $0) }
+        defer {
+            if let oldHome {
+                _ = Darwin.setenv("HOME", oldHome, 1)
+            }
+            if let oldKs {
+                _ = Darwin.setenv("CHRONOS_KEYSTORE_DIR", oldKs, 1)
+            } else {
+                _ = Darwin.unsetenv("CHRONOS_KEYSTORE_DIR")
+            }
+        }
+
+        // Simulate iOS/watchOS read-only container root where `$HOME/.chronos/keys` cannot be created (`rc = -5`)
+        let readOnlyHome = tempRootURL.appendingPathComponent("readonly_sandbox_root", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnlyHome, withIntermediateDirectories: true)
+        _ = Darwin.chmod(readOnlyHome.path, 0o555)
+        defer { _ = Darwin.chmod(readOnlyHome.path, 0o700) }
+        _ = Darwin.setenv("HOME", readOnlyHome.path, 1)
+        _ = Darwin.unsetenv("CHRONOS_KEYSTORE_DIR")
+
+        let writableKeystore = tempRootURL.appendingPathComponent("Documents/ChronosPulseKeystore", isDirectory: true)
+        let watchDir = tempRootURL.appendingPathComponent("sandbox_watch_state", isDirectory: true)
+        let phoneDir = tempRootURL.appendingPathComponent("sandbox_phone_state", isDirectory: true)
+        let bundleURL = tempRootURL.appendingPathComponent("sandbox_relay/gen1.chronosbundle")
+
+        let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: writableKeystore)
+        XCTAssertTrue(phonePubkey.hasPrefix("chrpk1_"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: readOnlyHome.appendingPathComponent(".chronos").path))
+
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir, keystoreDirURL: writableKeystore)
+        _ = try watch.ingestObservation(
+            HealthWindowObservation(
+                channel: "hrv",
+                observedAtUtc: "2026-11-22T07:50:00Z",
+                value: 34.0,
+                unit: "ms_sdnn",
+                motion: "resting"
+            )
+        )
+        let gen = try watch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
+        watch.close()
+        XCTAssertGreaterThanOrEqual(gen, 1)
+
+        let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneDir, keystoreDirURL: writableKeystore)
+        defer { phone.close() }
+        let receipt = try phone.importWatchBundle(from: bundleURL)
+        XCTAssertEqual(receipt.generationId, gen)
+    }
 }

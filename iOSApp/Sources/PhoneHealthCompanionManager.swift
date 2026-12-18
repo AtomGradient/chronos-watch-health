@@ -46,7 +46,26 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
     private var phoneNode: PhoneHealthCompanionNode?
 
     override private init() {
+        Self.configureSandboxEnvironment()
         super.init()
+    }
+
+    private static func documentsDir() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        return docs
+    }
+
+    @discardableResult
+    nonisolated static func keystoreDir() -> URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ChronosPulseKeystore", isDirectory: true)
+        _ = try? WatchHealthKeystore.prepare(explicit: dir)
+        return dir
+    }
+
+    nonisolated static func configureSandboxEnvironment() {
+        _ = keystoreDir()
     }
 
     private static func appSupportDir() -> URL {
@@ -64,14 +83,55 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         if let existing = phoneNode {
             return existing
         }
-        let node = try PhoneHealthCompanionNode(syncedStateDirURL: Self.syncedStateDir())
+        let ks = Self.keystoreDir()
+        _ = try WatchHealthKeystore.prepare(explicit: ks)
+        let node = try PhoneHealthCompanionNode(
+            syncedStateDirURL: Self.syncedStateDir(),
+            keystoreDirURL: ks
+        )
         phoneNode = node
         return node
     }
 
+    private func writeRuntimeStatusReceipt(devicePubkey: String?) {
+        let statusURL = Self.documentsDir().appendingPathComponent("chronos_pulse_runtime_status.json")
+        let payload: [String: Any] = [
+            "ok": errorMessage == nil,
+            "version": "0.6.17",
+            "device_pubkey": devicePubkey ?? "",
+            "keystore_dir": Self.keystoreDir().lastPathComponent,
+            "keystore_exists": FileManager.default.fileExists(atPath: Self.keystoreDir().path),
+            "synced_generation": syncedGeneration,
+            "active_hot_slots": activeHotSlots,
+            "cold_record_count": coldRecordCount,
+            "error": errorMessage ?? "",
+            "updated_at_utc": WatchHealthDateParser.formatUTC(),
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: statusURL, options: [.atomic])
+        }
+    }
+
     func bootstrapServices() {
+        Self.configureSandboxEnvironment()
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .provisional]) { _, _ in }
+
+        var pubkey: String? = nil
+        do {
+            let ks = Self.keystoreDir()
+            pubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: ks)
+            let probeMemDir = Self.appSupportDir().appendingPathComponent("local_companion_probe", isDirectory: true)
+            let localProbe = try ChronosMemory(
+                stateDir: probeMemDir.path,
+                tier: .standard,
+                capsuleFormat: .structuredAntiBleed,
+                autoSave: false
+            )
+            localProbe.close()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
 
         if WCSession.isSupported() {
             let s = WCSession.default
@@ -79,6 +139,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             s.activate()
         }
         refreshSummaryFromLocalState()
+        writeRuntimeStatusReceipt(devicePubkey: pubkey)
     }
 
     /// 1-Tap Simulator / No-Hardware Demo:
@@ -96,8 +157,9 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             let bundleURL = simWatchDir.appendingPathComponent("watch_gen_demo.chronosbundle")
             defer { try? FileManager.default.removeItem(at: simWatchDir) }
 
-            let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey()
-            let simWatch = try WatchHealthLearnerNode(stateDirURL: simWatchDir)
+            let ks = Self.keystoreDir()
+            let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: ks)
+            let simWatch = try WatchHealthLearnerNode(stateDirURL: simWatchDir, keystoreDirURL: ks)
             let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
             for obs in trace.baselineObservations {
                 _ = try simWatch.ingestObservation(obs)
@@ -121,8 +183,10 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             guardianState = .synced
             silentStatusText = "已通过 X25519 零裸钥封包同步第 \(receipt.generationId) 代认知"
             refreshSummaryFromLocalState()
+            writeRuntimeStatusReceipt(devicePubkey: phonePubkey)
         } catch {
             errorMessage = error.localizedDescription
+            writeRuntimeStatusReceipt(devicePubkey: nil)
         }
     }
 
@@ -245,7 +309,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         let received = session.receivedApplicationContext
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let phonePub = try? PhoneHealthCompanionNode.devicePublicKey() {
+            if let phonePub = try? PhoneHealthCompanionNode.devicePublicKey(keystoreDir: Self.keystoreDir()) {
                 var ctx = WCSession.default.applicationContext
                 ctx[WatchHealthConstants.phonePubkeyContextKey] = phonePub
                 try? WCSession.default.updateApplicationContext(ctx)

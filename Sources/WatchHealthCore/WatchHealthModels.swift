@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
+import Darwin
 import Foundation
 
 public enum WatchHealthConstants {
@@ -340,5 +341,38 @@ public enum WatchHealthDateParser {
         std.formatOptions = [.withInternetDateTime]
         std.timeZone = TimeZone(secondsFromGMT: 0)
         return std.string(from: date)
+    }
+}
+
+/// Prepares a writable, `0700`-protected sandbox keystore directory for iOS, watchOS, and macOS
+/// and binds `CHRONOS_KEYSTORE_DIR` so `ChronosLearnKit` never attempts `mkdir("$HOME/.chronos/keys")`
+/// inside read-only iOS/watchOS container roots (`rc = -5`).
+public enum WatchHealthKeystore {
+    @discardableResult
+    public static func prepare(explicit: URL? = nil, anchorDir: URL? = nil) throws -> URL {
+        let targetURL: URL
+        if let explicit {
+            targetURL = explicit
+        } else if let rawPtr = Darwin.getenv("CHRONOS_KEYSTORE_DIR"),
+                  let rawStr = String(validatingUTF8: rawPtr),
+                  !rawStr.isEmpty {
+            targetURL = URL(fileURLWithPath: rawStr, isDirectory: true)
+        } else if let anchorDir {
+            targetURL = anchorDir.appendingPathComponent("keystore", isDirectory: true)
+        } else if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            targetURL = docs.appendingPathComponent("ChronosPulseKeystore", isDirectory: true)
+        } else {
+            targetURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ChronosPulseKeystore", isDirectory: true)
+        }
+
+        try FileManager.default.createDirectory(
+            at: targetURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        _ = Darwin.chmod(targetURL.path, 0o700)
+        _ = Darwin.setenv("CHRONOS_KEYSTORE_DIR", targetURL.path, 1)
+        return targetURL
     }
 }

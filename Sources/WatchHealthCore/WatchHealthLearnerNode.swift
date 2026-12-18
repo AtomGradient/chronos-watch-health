@@ -13,6 +13,7 @@ import Foundation
 public final class WatchHealthLearnerNode: @unchecked Sendable {
     public let memory: ChronosMemory
     public let stateDirURL: URL
+    public let keystoreDirURL: URL
 
     private let lock = NSRecursiveLock()
     private var stepCounterValue: Int32 = 0
@@ -21,11 +22,17 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
 
     public init(
         stateDirURL: URL,
+        keystoreDirURL: URL? = nil,
         ownerKey: String? = nil,
         tier: ChronosLearnTier = .standard
     ) throws {
         try FileManager.default.createDirectory(at: stateDirURL, withIntermediateDirectories: true)
+        let resolvedKeystoreURL = try WatchHealthKeystore.prepare(
+            explicit: keystoreDirURL,
+            anchorDir: stateDirURL.deletingLastPathComponent()
+        )
         self.stateDirURL = stateDirURL
+        self.keystoreDirURL = resolvedKeystoreURL
         self.memory = try ChronosMemory(
             stateDir: stateDirURL.path,
             ownerKey: ownerKey,
@@ -52,7 +59,8 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
 
     /// Returns this Watch's sovereign `X25519` public key token (`chrpk1_...`) for zero-raw-key pairing.
     public static func devicePublicKey(keystoreDir: URL? = nil) throws -> String {
-        try ChronosMemory.devicePublicKey(keystoreDir: keystoreDir)
+        let resolvedKeystoreURL = try WatchHealthKeystore.prepare(explicit: keystoreDir)
+        return try ChronosMemory.devicePublicKey(keystoreDir: resolvedKeystoreURL)
     }
 
     /// Ingests a validated physiological window observation into `ChronosMemory`.
@@ -194,6 +202,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
         peerPhonePubkey: String? = nil,
         passphrase: String? = nil
     ) throws -> Int32 {
+        _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
         let saved = try memory.save()
         try memory.exportBundle(
             to: bundleURL,

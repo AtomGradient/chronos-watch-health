@@ -12,11 +12,11 @@ import Foundation
 /// 3. Synthesizes personalized prompt chips and routes structured anti-bleed memory capsules (`ZERO_GATE` enforced on unrelated queries) for optional external/on-device LLM callbacks.
 public final class PhoneHealthCompanionNode: @unchecked Sendable {
     public let syncedStateDirURL: URL
+    public let keystoreDirURL: URL
     public private(set) var memory: ChronosMemory?
     public private(set) var activeLiveSnapshot: WristLiveSnapshot?
 
     private let lock = NSRecursiveLock()
-    private let keystoreDirURL: URL?
 
     public init(
         syncedStateDirURL: URL,
@@ -24,8 +24,12 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         ownerKey: String? = nil
     ) throws {
         try FileManager.default.createDirectory(at: syncedStateDirURL, withIntermediateDirectories: true)
+        let resolvedKeystoreURL = try WatchHealthKeystore.prepare(
+            explicit: keystoreDirURL,
+            anchorDir: syncedStateDirURL.deletingLastPathComponent()
+        )
         self.syncedStateDirURL = syncedStateDirURL
-        self.keystoreDirURL = keystoreDirURL
+        self.keystoreDirURL = resolvedKeystoreURL
         if ChronosMemory.hasPersistedGeneration(in: syncedStateDirURL.path) {
             self.memory = try ChronosMemory(
                 stateDir: syncedStateDirURL.path,
@@ -48,7 +52,8 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
     /// Returns this iPhone's sovereign `X25519` public key token (`chrpk1_...`) so the paired Watch
     /// can seal portable bundles exclusively for this phone without transmitting raw vault keys.
     public static func devicePublicKey(keystoreDir: URL? = nil) throws -> String {
-        try ChronosMemory.devicePublicKey(keystoreDir: keystoreDir)
+        let resolvedKeystoreURL = try WatchHealthKeystore.prepare(explicit: keystoreDir)
+        return try ChronosMemory.devicePublicKey(keystoreDir: resolvedKeystoreURL)
     }
 
     /// Unwraps an incoming encrypted portable bundle from Apple Watch into `syncedStateDirURL`
@@ -64,6 +69,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         lock.unlock()
         prev?.close()
 
+        _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
         let receipt = try ChronosMemory.importBundle(
             from: bundleURL,
             stateDir: syncedStateDirURL,
@@ -333,6 +339,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             return existing
         }
         lock.unlock()
+        _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
         let created = try ChronosMemory(
             stateDir: syncedStateDirURL.path,
             tier: .standard,

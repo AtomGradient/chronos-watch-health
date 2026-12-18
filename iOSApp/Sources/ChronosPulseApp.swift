@@ -8,10 +8,11 @@ import WatchHealthCore
 
 @main
 struct ChronosPulseApp: App {
-    @StateObject private var manager = PhoneHealthCompanionManager.shared
+    @StateObject private var manager: PhoneHealthCompanionManager
 
     init() {
-        _ = PhoneHealthCompanionManager.shared
+        PhoneHealthCompanionManager.configureSandboxEnvironment()
+        _manager = StateObject(wrappedValue: PhoneHealthCompanionManager.shared)
     }
 
     var body: some Scene {
