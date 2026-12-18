@@ -4,6 +4,15 @@
 
 基于 [Chronos SDK 0.6.17](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下本地记录心率、HRV、睡眠与佩戴状态窗口，将记忆加密打包同步给配对的 iPhone；手机端在本地完成个体基线偏移分析与健康问答上下文检索。
 
+## 真机运行截图
+
+以下为 iPhone 真机运行 `ChronosPulse`（`0.6.17`）的实拍界面：
+
+| 多日个体生理基线偏移 | 记忆增强生理归因解读 | 无关提问零记忆隐私护盾 |
+| :---: | :---: | :---: |
+| ![首页个体生理基线看板](assets/screenshots/01-home-physiological-baseline.png) | ![记忆胶囊与生理偏移解读](assets/screenshots/02-structured-memory-capsule-insight.png) | ![无关问题零槽位隐私护盾](assets/screenshots/03-privacy-unrelated-query-shield.png) |
+| 加密同步 5 日 HRV、睡眠与心率个体基线对比，融合主观作息线索并生成个性化追问。 | 本地检索相关生理窗口与生活线索，为健康问答提供结构化记忆依据。 | 面对与个人健康无关的问题自动拦截，注入 `0` 条生理记录，防止隐私外泄。 |
+
 ## 环境要求
 
 - macOS 14.0 及以上（Apple Silicon `arm64`）

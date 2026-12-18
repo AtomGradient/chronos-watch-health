@@ -229,7 +229,7 @@ final class WatchHealthCoreTests: XCTestCase {
         )
         defer { phone.close() }
 
-        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        let trace = WatchHealthDemoData.makeFiveDayTrace(endingAt: Date())
         var seenVaultIDs = Set<String>()
 
         for attempt in 1...2 {
@@ -251,7 +251,7 @@ final class WatchHealthCoreTests: XCTestCase {
             _ = try simWatch.ingestWearState(
                 WristWearObservation(
                     wearState: .onWrist,
-                    observedAtUtc: "2026-11-22T14:55:00Z",
+                    observedAtUtc: WatchHealthDateParser.formatUTC(),
                     validTtlSec: 5400
                 )
             )
@@ -270,11 +270,19 @@ final class WatchHealthCoreTests: XCTestCase {
             let vaultID = try XCTUnwrap(vaultObj["vault_id"] as? String)
             seenVaultIDs.insert(vaultID)
 
-            let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")
+            let summary = try phone.analyzePersonalBaseline()
             XCTAssertEqual(summary.generationID, exportedGen)
             XCTAssertGreaterThan(summary.coldRecordCount, 0)
             if attempt == 2 {
                 XCTAssertFalse(summary.recentOwnerClues.isEmpty)
+                let chipQuestion = try XCTUnwrap(summary.suggestedPrompts.first?.question)
+                let liveAns = try phone.askHealthQuestion(chipQuestion)
+                XCTAssertFalse(liveAns.zeroGateActive)
+                XCTAssertGreaterThan(liveAns.routedSlotCount, 0)
+
+                let oodAns = try phone.askHealthQuestion("量子快速傅里叶变换的渐近时间复杂度是多少？")
+                XCTAssertTrue(oodAns.zeroGateActive)
+                XCTAssertEqual(oodAns.routedSlotCount, 0)
             }
         }
 

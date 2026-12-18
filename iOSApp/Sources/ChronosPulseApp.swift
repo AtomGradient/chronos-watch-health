@@ -114,9 +114,9 @@ struct HomeView: View {
             Divider()
 
             Button {
-                manager.askMemoryGroundedInsight(
-                    question: "对比过去几天的个人基线，最新 HRV、静息心率与睡眠有哪些偏移？"
-                )
+                let q = manager.personalizedPrompts.first?.question
+                    ?? "对比过去几天的个人基线，最新 hrv、rhr 与 sleep 有哪些偏移？"
+                manager.askMemoryGroundedInsight(question: q)
             } label: {
                 HStack(spacing: 6) {
                     Text("查看结构化记忆胶囊与解读")

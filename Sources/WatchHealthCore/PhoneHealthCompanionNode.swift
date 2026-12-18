@@ -40,6 +40,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
                     stateDir: syncedStateDirURL.path,
                     ownerKey: resolvedKey,
                     tier: .standard,
+                    v9ekPath: Self.resolveDefaultV9ekPath(),
                     capsuleFormat: .structuredAntiBleed,
                     autoSave: false
                 )
@@ -48,6 +49,29 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
                 self.memory = nil
             }
         }
+    }
+
+    public static func resolveDefaultV9ekPath() -> String? {
+        let fm = FileManager.default
+        if let rawPtr = Darwin.getenv("CHRONOS_V9EK_PATH"),
+           let envPath = String(validatingUTF8: rawPtr),
+           !envPath.isEmpty,
+           fm.fileExists(atPath: envPath) {
+            return envPath
+        }
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let docCandidate = docs.appendingPathComponent("chronos_epistemic_fast_kernel.v9ek").path
+            if fm.fileExists(atPath: docCandidate) {
+                return docCandidate
+            }
+        }
+        let cacheCandidate = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(".cache/chronos/models/chronos_epistemic_fast_kernel.v9ek")
+            .path
+        if fm.fileExists(atPath: cacheCandidate) {
+            return cacheCandidate
+        }
+        return nil
     }
 
     public static func isVaultKeyMismatchError(_ error: Error) -> Bool {
@@ -158,10 +182,12 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             stateDirURL: stageStateURL,
             keystoreDirURL: keystoreDirURL
         )
+        let v9ekPath = Self.resolveDefaultV9ekPath()
         let verified = try ChronosMemory(
             stateDir: stageStateURL.path,
             ownerKey: stagedKey,
             tier: .standard,
+            v9ekPath: v9ekPath,
             capsuleFormat: .structuredAntiBleed,
             autoSave: false
         )
@@ -190,6 +216,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             stateDir: syncedStateDirURL.path,
             ownerKey: activeKey,
             tier: .standard,
+            v9ekPath: v9ekPath,
             capsuleFormat: .structuredAntiBleed,
             autoSave: false
         )
@@ -453,12 +480,14 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             stateDirURL: syncedStateDirURL,
             keystoreDirURL: keystoreDirURL
         )
+        let v9ekPath = Self.resolveDefaultV9ekPath()
         let created: ChronosMemory
         do {
             created = try ChronosMemory(
                 stateDir: syncedStateDirURL.path,
                 ownerKey: existingKey,
                 tier: .standard,
+                v9ekPath: v9ekPath,
                 capsuleFormat: .structuredAntiBleed,
                 autoSave: false
             )
@@ -467,6 +496,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             created = try ChronosMemory(
                 stateDir: syncedStateDirURL.path,
                 tier: .standard,
+                v9ekPath: v9ekPath,
                 capsuleFormat: .structuredAntiBleed,
                 autoSave: false
             )

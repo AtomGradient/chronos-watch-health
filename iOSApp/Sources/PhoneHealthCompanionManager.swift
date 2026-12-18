@@ -192,7 +192,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
                 stateDirURL: simWatchStateDir,
                 keystoreDirURL: simWatchKeystoreDir
             )
-            let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+            let trace = WatchHealthDemoData.makeFiveDayTrace(endingAt: Date())
             for obs in trace.baselineObservations {
                 _ = try simWatch.ingestObservation(obs)
             }
@@ -248,7 +248,9 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             capturedFiles.append("01-home-physiological-baseline.png")
         }
 
-        askMemoryGroundedInsight(question: "对比过去几天的个人基线，最新 HRV、静息心率与睡眠有哪些偏移？")
+        let groundedQuestion = personalizedPrompts.first?.question
+            ?? "对比过去几天的个人基线，最新 hrv、rhr 与 sleep 有哪些偏移？"
+        askMemoryGroundedInsight(question: groundedQuestion)
         try? await Task.sleep(nanoseconds: 1_100_000_000)
         if Self.captureActiveWindowPNG(to: capturesDir.appendingPathComponent("02-structured-memory-capsule-insight.png")) {
             capturedFiles.append("02-structured-memory-capsule-insight.png")
@@ -257,7 +259,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         showInsightSheet = false
         try? await Task.sleep(nanoseconds: 750_000_000)
 
-        askMemoryGroundedInsight(question: "今天东京股票市场的日经指数收盘是多少点？")
+        askMemoryGroundedInsight(question: "量子快速傅里叶变换的渐近时间复杂度是多少？")
         try? await Task.sleep(nanoseconds: 1_100_000_000)
         if Self.captureActiveWindowPNG(to: capturesDir.appendingPathComponent("03-privacy-unrelated-query-shield.png")) {
             capturedFiles.append("03-privacy-unrelated-query-shield.png")

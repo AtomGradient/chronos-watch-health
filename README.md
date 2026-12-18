@@ -4,6 +4,15 @@ English | [简体中文](README.zh-CN.md)
 
 An Apple Watch and iPhone health memory sample built on [Chronos SDK 0.6.17](https://github.com/AtomGradient/chronos-kit). The watch app records bounded physiological windows (heart rate, HRV, sleep, wrist state) locally without running a language model, encrypts memory bundles for a paired iPhone, and lets the phone detect personal baseline shifts and route relevant context to a local model.
 
+## Screenshots
+
+Real runtime captures from an iPhone running `ChronosPulse` (`0.6.17`):
+
+| Multi-Day Baseline Shift | Grounded Memory Context | Unrelated Query Privacy Shield |
+| :---: | :---: | :---: |
+| ![Home physiological baseline](assets/screenshots/01-home-physiological-baseline.png) | ![Grounded health memory insight](assets/screenshots/02-structured-memory-capsule-insight.png) | ![Privacy shield for unrelated query](assets/screenshots/03-privacy-unrelated-query-shield.png) |
+| Encrypted 5-day HRV, sleep, and heart-rate baseline comparison with lifestyle notes and suggested questions. | Retrieves matching health windows and recent lifestyle context locally for grounded health answers. | Injects zero personal health records when a question is unrelated to the user's physiological history. |
+
 ## Requirements
 
 - macOS 14.0 or later on Apple Silicon (`arm64`)

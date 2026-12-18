@@ -52,4 +52,37 @@ public enum WatchHealthDemoData {
             ]
         )
     }
+
+    /// Returns the 5-day physiological trace anchored to `endingAt` so bitemporal 24h TTL windows
+    /// remain live and queryable at wall-clock `NOW` during interactive simulator or device demos.
+    public static func makeFiveDayTrace(endingAt anchorDate: Date = Date()) -> SyntheticHealthTrace {
+        let base = makeDefaultFiveDayTrace()
+        guard let refEnd = WatchHealthDateParser.parseISO8601("2026-11-22T15:00:00Z") else {
+            return base
+        }
+        let delta = anchorDate.timeIntervalSince(refEnd)
+        func shift(_ iso: String) -> String {
+            guard let d = WatchHealthDateParser.parseISO8601(iso) else { return iso }
+            return WatchHealthDateParser.formatUTC(d.addingTimeInterval(delta))
+        }
+        func shiftObs(_ obs: HealthWindowObservation) -> HealthWindowObservation {
+            var copy = obs
+            copy.observedAtUtc = shift(obs.observedAtUtc)
+            if let ws = obs.windowStartUtc {
+                copy.windowStartUtc = shift(ws)
+            }
+            return copy
+        }
+        var clue = base.ownerClue
+        clue.timestampUtc = shift(clue.timestampUtc)
+        return SyntheticHealthTrace(
+            schema: base.schema,
+            lineageID: base.lineageID,
+            description: base.description,
+            baselineObservations: base.baselineObservations.map(shiftObs),
+            deviationObservations: base.deviationObservations.map(shiftObs),
+            ownerClue: clue,
+            evaluationQueries: base.evaluationQueries
+        )
+    }
 }
