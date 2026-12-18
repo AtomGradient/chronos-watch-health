@@ -31,14 +31,80 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         self.syncedStateDirURL = syncedStateDirURL
         self.keystoreDirURL = resolvedKeystoreURL
         if ChronosMemory.hasPersistedGeneration(in: syncedStateDirURL.path) {
-            self.memory = try ChronosMemory(
-                stateDir: syncedStateDirURL.path,
-                ownerKey: ownerKey,
-                tier: .standard,
-                capsuleFormat: .structuredAntiBleed,
-                autoSave: false
+            let resolvedKey = ownerKey ?? Self.readKeystoreVaultKeyIfPresent(
+                stateDirURL: syncedStateDirURL,
+                keystoreDirURL: resolvedKeystoreURL
+            )
+            do {
+                self.memory = try ChronosMemory(
+                    stateDir: syncedStateDirURL.path,
+                    ownerKey: resolvedKey,
+                    tier: .standard,
+                    capsuleFormat: .structuredAntiBleed,
+                    autoSave: false
+                )
+            } catch where ownerKey == nil && Self.isVaultKeyMismatchError(error) {
+                try Self.archiveStaleStateDirectory(syncedStateDirURL)
+                self.memory = nil
+            }
+        }
+    }
+
+    public static func isVaultKeyMismatchError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.code == -403 {
+            return true
+        }
+        let desc = "\(error.localizedDescription) \(String(describing: error))"
+        return desc.contains("rc=-403")
+            || desc.contains("code=-403")
+            || desc.contains("key mismatch")
+            || desc.contains("Vault key for")
+    }
+
+    @discardableResult
+    public static func archiveStaleStateDirectory(_ dirURL: URL, tag: String = "stale_vault_bak") throws -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dirURL.path) else {
+            try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            return nil
+        }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let parent = dirURL.deletingLastPathComponent()
+        var archiveURL = parent.appendingPathComponent(
+            "\(dirURL.lastPathComponent).\(tag)_\(stamp)",
+            isDirectory: true
+        )
+        if fm.fileExists(atPath: archiveURL.path) {
+            archiveURL = parent.appendingPathComponent(
+                "\(dirURL.lastPathComponent).\(tag)_\(stamp)_\(UUID().uuidString.prefix(8))",
+                isDirectory: true
             )
         }
+        try fm.moveItem(at: dirURL, to: archiveURL)
+        try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        return archiveURL
+    }
+
+    public static func readKeystoreVaultKeyIfPresent(
+        stateDirURL: URL,
+        keystoreDirURL: URL
+    ) -> String? {
+        let vaultURL = stateDirURL.appendingPathComponent("vault.json")
+        guard let data = try? Data(contentsOf: vaultURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vid = obj["vault_id"] as? String,
+              vid.hasPrefix("vlt_"),
+              vid.count == 36 else {
+            return nil
+        }
+        let keyURL = keystoreDirURL.appendingPathComponent("\(vid).key")
+        guard let rawKey = try? String(contentsOf: keyURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawKey.isEmpty else {
+            return nil
+        }
+        return rawKey
     }
 
     public func close() {
@@ -56,35 +122,78 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         return try ChronosMemory.devicePublicKey(keystoreDir: resolvedKeystoreURL)
     }
 
-    /// Unwraps an incoming encrypted portable bundle from Apple Watch into `syncedStateDirURL`
-    /// and hot-reloads the local `ChronosMemory` view.
+    /// Unwraps an incoming encrypted portable bundle from Apple Watch into a fresh staging directory,
+    /// verifies decryption cleanly, atomically swaps `syncedStateDirURL`, and hot-reloads `ChronosMemory`.
     @discardableResult
     public func importWatchBundle(
         from bundleURL: URL,
         passphrase: String? = nil
     ) throws -> ChronosLearnPersistenceOutcome {
         lock.lock()
-        let prev = memory
-        memory = nil
-        lock.unlock()
-        prev?.close()
+        defer { lock.unlock() }
 
         _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
+
+        let fm = FileManager.default
+        let parentDir = syncedStateDirURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let stageStateURL = parentDir.appendingPathComponent(
+            ".\(syncedStateDirURL.lastPathComponent).stage_\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: stageStateURL, withIntermediateDirectories: true)
+        defer {
+            if fm.fileExists(atPath: stageStateURL.path) {
+                try? fm.removeItem(at: stageStateURL)
+            }
+        }
+
         let receipt = try ChronosMemory.importBundle(
             from: bundleURL,
-            stateDir: syncedStateDirURL,
+            stateDir: stageStateURL,
             passphrase: passphrase,
             keystoreDir: keystoreDirURL
         )
-        let reloaded = try ChronosMemory(
-            stateDir: syncedStateDirURL.path,
+        let stagedKey = Self.readKeystoreVaultKeyIfPresent(
+            stateDirURL: stageStateURL,
+            keystoreDirURL: keystoreDirURL
+        )
+        let verified = try ChronosMemory(
+            stateDir: stageStateURL.path,
+            ownerKey: stagedKey,
             tier: .standard,
             capsuleFormat: .structuredAntiBleed,
             autoSave: false
         )
-        lock.lock()
+        verified.close()
+
+        let prev = memory
+        memory = nil
+        prev?.close()
+
+        if fm.fileExists(atPath: syncedStateDirURL.path) {
+            _ = try fm.replaceItemAt(
+                syncedStateDirURL,
+                withItemAt: stageStateURL,
+                backupItemName: nil,
+                options: []
+            )
+        } else {
+            try fm.moveItem(at: stageStateURL, to: syncedStateDirURL)
+        }
+
+        let activeKey = Self.readKeystoreVaultKeyIfPresent(
+            stateDirURL: syncedStateDirURL,
+            keystoreDirURL: keystoreDirURL
+        )
+        let reloaded = try ChronosMemory(
+            stateDir: syncedStateDirURL.path,
+            ownerKey: activeKey,
+            tier: .standard,
+            capsuleFormat: .structuredAntiBleed,
+            autoSave: false
+        )
         self.memory = reloaded
-        lock.unlock()
         return receipt
     }
 
@@ -340,12 +449,28 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         }
         lock.unlock()
         _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
-        let created = try ChronosMemory(
-            stateDir: syncedStateDirURL.path,
-            tier: .standard,
-            capsuleFormat: .structuredAntiBleed,
-            autoSave: false
+        let existingKey = Self.readKeystoreVaultKeyIfPresent(
+            stateDirURL: syncedStateDirURL,
+            keystoreDirURL: keystoreDirURL
         )
+        let created: ChronosMemory
+        do {
+            created = try ChronosMemory(
+                stateDir: syncedStateDirURL.path,
+                ownerKey: existingKey,
+                tier: .standard,
+                capsuleFormat: .structuredAntiBleed,
+                autoSave: false
+            )
+        } catch where Self.isVaultKeyMismatchError(error) {
+            try Self.archiveStaleStateDirectory(syncedStateDirURL)
+            created = try ChronosMemory(
+                stateDir: syncedStateDirURL.path,
+                tier: .standard,
+                capsuleFormat: .structuredAntiBleed,
+                autoSave: false
+            )
+        }
         lock.lock()
         if let raced = memory {
             lock.unlock()

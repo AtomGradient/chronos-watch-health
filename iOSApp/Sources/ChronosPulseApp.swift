@@ -20,6 +20,7 @@ struct ChronosPulseApp: App {
             HomeView(manager: manager)
                 .task {
                     manager.bootstrapServices()
+                    await manager.runAutomatedVerificationAndCaptureIfRequested()
                 }
                 .onOpenURL { url in
                     if url.scheme == "chronospulse" {

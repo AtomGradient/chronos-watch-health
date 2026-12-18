@@ -93,12 +93,16 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         return node
     }
 
-    private func writeRuntimeStatusReceipt(devicePubkey: String?) {
+    private func writeRuntimeStatusReceipt(
+        devicePubkey: String?,
+        extraFields: [String: Any] = [:]
+    ) {
         let statusURL = Self.documentsDir().appendingPathComponent("chronos_pulse_runtime_status.json")
-        let payload: [String: Any] = [
+        let resolvedPubkey = devicePubkey ?? (try? PhoneHealthCompanionNode.devicePublicKey(keystoreDir: Self.keystoreDir())) ?? ""
+        var payload: [String: Any] = [
             "ok": errorMessage == nil,
             "version": "0.6.17",
-            "device_pubkey": devicePubkey ?? "",
+            "device_pubkey": resolvedPubkey,
             "keystore_dir": Self.keystoreDir().lastPathComponent,
             "keystore_exists": FileManager.default.fileExists(atPath: Self.keystoreDir().path),
             "synced_generation": syncedGeneration,
@@ -107,6 +111,9 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             "error": errorMessage ?? "",
             "updated_at_utc": WatchHealthDateParser.formatUTC(),
         ]
+        for (k, v) in extraFields {
+            payload[k] = v
+        }
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: statusURL, options: [.atomic])
         }
@@ -114,6 +121,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
 
     func bootstrapServices() {
         Self.configureSandboxEnvironment()
+        errorMessage = nil
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .provisional]) { _, _ in }
 
@@ -122,13 +130,29 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             let ks = Self.keystoreDir()
             pubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: ks)
             let probeMemDir = Self.appSupportDir().appendingPathComponent("local_companion_probe", isDirectory: true)
-            let localProbe = try ChronosMemory(
-                stateDir: probeMemDir.path,
-                tier: .standard,
-                capsuleFormat: .structuredAntiBleed,
-                autoSave: false
+            let probeKey = PhoneHealthCompanionNode.readKeystoreVaultKeyIfPresent(
+                stateDirURL: probeMemDir,
+                keystoreDirURL: ks
             )
-            localProbe.close()
+            do {
+                let localProbe = try ChronosMemory(
+                    stateDir: probeMemDir.path,
+                    ownerKey: probeKey,
+                    tier: .standard,
+                    capsuleFormat: .structuredAntiBleed,
+                    autoSave: false
+                )
+                localProbe.close()
+            } catch where PhoneHealthCompanionNode.isVaultKeyMismatchError(error) {
+                try PhoneHealthCompanionNode.archiveStaleStateDirectory(probeMemDir)
+                let recoveredProbe = try ChronosMemory(
+                    stateDir: probeMemDir.path,
+                    tier: .standard,
+                    capsuleFormat: .structuredAntiBleed,
+                    autoSave: false
+                )
+                recoveredProbe.close()
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -151,15 +175,23 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         errorMessage = nil
         defer { isSimulatingDemo = false }
 
+        let ks = Self.keystoreDir()
         do {
             let simWatchDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("sim_watch_\(UUID().uuidString)", isDirectory: true)
+            let simWatchStateDir = simWatchDir.appendingPathComponent("watch_state", isDirectory: true)
+            let simWatchKeystoreDir = simWatchDir.appendingPathComponent("sim_watch_keystore", isDirectory: true)
             let bundleURL = simWatchDir.appendingPathComponent("watch_gen_demo.chronosbundle")
-            defer { try? FileManager.default.removeItem(at: simWatchDir) }
+            defer {
+                _ = try? WatchHealthKeystore.prepare(explicit: ks)
+                try? FileManager.default.removeItem(at: simWatchDir)
+            }
 
-            let ks = Self.keystoreDir()
             let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: ks)
-            let simWatch = try WatchHealthLearnerNode(stateDirURL: simWatchDir, keystoreDirURL: ks)
+            let simWatch = try WatchHealthLearnerNode(
+                stateDirURL: simWatchStateDir,
+                keystoreDirURL: simWatchKeystoreDir
+            )
             let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
             for obs in trace.baselineObservations {
                 _ = try simWatch.ingestObservation(obs)
@@ -176,6 +208,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             )
             _ = try simWatch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
             simWatch.close()
+            _ = try WatchHealthKeystore.prepare(explicit: ks)
 
             let node = try ensureNode()
             let receipt = try node.importWatchBundle(from: bundleURL)
@@ -185,8 +218,88 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             refreshSummaryFromLocalState()
             writeRuntimeStatusReceipt(devicePubkey: phonePubkey)
         } catch {
+            _ = try? WatchHealthKeystore.prepare(explicit: ks)
             errorMessage = error.localizedDescription
             writeRuntimeStatusReceipt(devicePubkey: nil)
+        }
+    }
+
+    func runAutomatedVerificationAndCaptureIfRequested() async {
+        guard ProcessInfo.processInfo.arguments.contains("--verify-and-capture-live") else {
+            return
+        }
+        var passedRelays = 0
+        await runSimulatedWatchToPhoneRelayDemo()
+        if errorMessage == nil && syncedGeneration >= 1 {
+            passedRelays += 1
+        }
+        await runSimulatedWatchToPhoneRelayDemo()
+        if errorMessage == nil && syncedGeneration >= 1 {
+            passedRelays += 1
+        }
+        submitSubjectiveClue("昨晚熬夜到两点以后才睡，下午喝了双份冰美式咖啡")
+
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        let capturesDir = Self.documentsDir().appendingPathComponent("live_captures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: capturesDir, withIntermediateDirectories: true)
+
+        var capturedFiles: [String] = []
+        if Self.captureActiveWindowPNG(to: capturesDir.appendingPathComponent("01-home-physiological-baseline.png")) {
+            capturedFiles.append("01-home-physiological-baseline.png")
+        }
+
+        askMemoryGroundedInsight(question: "对比过去几天的个人基线，最新 HRV、静息心率与睡眠有哪些偏移？")
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        if Self.captureActiveWindowPNG(to: capturesDir.appendingPathComponent("02-structured-memory-capsule-insight.png")) {
+            capturedFiles.append("02-structured-memory-capsule-insight.png")
+        }
+
+        showInsightSheet = false
+        try? await Task.sleep(nanoseconds: 750_000_000)
+
+        askMemoryGroundedInsight(question: "今天东京股票市场的日经指数收盘是多少点？")
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        if Self.captureActiveWindowPNG(to: capturesDir.appendingPathComponent("03-privacy-unrelated-query-shield.png")) {
+            capturedFiles.append("03-privacy-unrelated-query-shield.png")
+        }
+
+        showInsightSheet = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+
+        writeRuntimeStatusReceipt(
+            devicePubkey: nil,
+            extraFields: [
+                "consecutive_relay_imports_verified": passedRelays,
+                "live_captures": capturedFiles,
+            ]
+        )
+    }
+
+    private static func captureActiveWindowPNG(to destinationURL: URL) -> Bool {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter { !$0.isHidden && $0.bounds.width > 0 && $0.bounds.height > 0 }
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else {
+            return false
+        }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = window.screen.scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        let image = renderer.image { ctx in
+            if !window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) {
+                window.layer.render(in: ctx.cgContext)
+            }
+        }
+        guard let pngData = image.pngData(), !pngData.isEmpty else {
+            return false
+        }
+        do {
+            try pngData.write(to: destinationURL, options: [.atomic])
+            return true
+        } catch {
+            return false
         }
     }
 

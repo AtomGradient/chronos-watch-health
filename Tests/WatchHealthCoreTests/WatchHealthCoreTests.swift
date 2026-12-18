@@ -216,4 +216,90 @@ final class WatchHealthCoreTests: XCTestCase {
         let receipt = try phone.importWatchBundle(from: bundleURL)
         XCTAssertEqual(receipt.generationId, gen)
     }
+
+    func testConsecutiveDistinctWatchVaultRelayImportsSucceedWithoutKeyMismatch() throws {
+        let phoneDir = tempRootURL.appendingPathComponent("phone_consecutive_synced_state", isDirectory: true)
+        let phoneKeystore = tempRootURL.appendingPathComponent("phone_consecutive_keystore", isDirectory: true)
+        let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: phoneKeystore)
+        XCTAssertTrue(phonePubkey.hasPrefix("chrpk1_"))
+
+        let phone = try PhoneHealthCompanionNode(
+            syncedStateDirURL: phoneDir,
+            keystoreDirURL: phoneKeystore
+        )
+        defer { phone.close() }
+
+        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        var seenVaultIDs = Set<String>()
+
+        for attempt in 1...2 {
+            let simWatchRoot = tempRootURL.appendingPathComponent("sim_watch_run_\(attempt)", isDirectory: true)
+            let simWatchState = simWatchRoot.appendingPathComponent("watch_state", isDirectory: true)
+            let simWatchKeystore = simWatchRoot.appendingPathComponent("sim_watch_keystore", isDirectory: true)
+            let bundleURL = simWatchRoot.appendingPathComponent("watch_gen_demo_\(attempt).chronosbundle")
+
+            let simWatch = try WatchHealthLearnerNode(
+                stateDirURL: simWatchState,
+                keystoreDirURL: simWatchKeystore
+            )
+            for obs in trace.baselineObservations {
+                _ = try simWatch.ingestObservation(obs)
+            }
+            for dev in trace.deviationObservations {
+                _ = try simWatch.ingestObservation(dev)
+            }
+            _ = try simWatch.ingestWearState(
+                WristWearObservation(
+                    wearState: .onWrist,
+                    observedAtUtc: "2026-11-22T14:55:00Z",
+                    validTtlSec: 5400
+                )
+            )
+            if attempt == 2 {
+                _ = try simWatch.applyOwnerClue(trace.ownerClue)
+            }
+            let exportedGen = try simWatch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
+            simWatch.close()
+            _ = try WatchHealthKeystore.prepare(explicit: phoneKeystore)
+
+            let receipt = try phone.importWatchBundle(from: bundleURL)
+            XCTAssertEqual(receipt.generationId, exportedGen)
+
+            let vaultData = try Data(contentsOf: phoneDir.appendingPathComponent("vault.json"))
+            let vaultObj = try XCTUnwrap(JSONSerialization.jsonObject(with: vaultData) as? [String: Any])
+            let vaultID = try XCTUnwrap(vaultObj["vault_id"] as? String)
+            seenVaultIDs.insert(vaultID)
+
+            let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")
+            XCTAssertEqual(summary.generationID, exportedGen)
+            XCTAssertGreaterThan(summary.coldRecordCount, 0)
+            if attempt == 2 {
+                XCTAssertFalse(summary.recentOwnerClues.isEmpty)
+            }
+        }
+
+        XCTAssertEqual(seenVaultIDs.count, 2, "Expected two distinct simulated Watch vault IDs imported consecutively")
+        phone.close()
+
+        // Verify fresh cold reopen after consecutive imports succeeds with zero rc=-403
+        let reopened = try PhoneHealthCompanionNode(
+            syncedStateDirURL: phoneDir,
+            keystoreDirURL: phoneKeystore
+        )
+        defer { reopened.close() }
+        let postReopenSummary = try reopened.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z")
+        XCTAssertGreaterThanOrEqual(postReopenSummary.generationID, 1)
+
+        // Verify stale/mismatched vault directory recovery in init archives rather than locking in rc=-403
+        reopened.close()
+        let emptyFreshKeystore = tempRootURL.appendingPathComponent("fresh_reinstalled_keystore", isDirectory: true)
+        let recovered = try PhoneHealthCompanionNode(
+            syncedStateDirURL: phoneDir,
+            keystoreDirURL: emptyFreshKeystore
+        )
+        defer { recovered.close() }
+        XCTAssertNil(recovered.memory)
+        let parentEntries = try FileManager.default.contentsOfDirectory(atPath: tempRootURL.path)
+        XCTAssertTrue(parentEntries.contains { $0.hasPrefix("phone_consecutive_synced_state.stale_vault_bak_") })
+    }
 }
