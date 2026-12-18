@@ -25,6 +25,7 @@ let package = Package(
             name: "WatchHealthCore",
             dependencies: [
                 .product(name: "ChronosLearnKit", package: "chronos-kit"),
+                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.macOS, .iOS])),
             ],
             path: "Sources/WatchHealthCore"
         ),

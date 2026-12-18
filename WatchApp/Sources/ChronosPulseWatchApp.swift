@@ -123,7 +123,7 @@ struct WatchHomeView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WatchTheme.calmTurquoise)
                 Spacer()
-                Text(manager.currentGeneration > 0 ? "Gen \(manager.currentGeneration)" : "v0.6.17")
+                Text(manager.currentGeneration > 0 ? "#\(manager.currentGeneration)" : "v0.6.17")
                     .font(.caption2.monospacedDigit().weight(.medium))
                     .foregroundStyle(WatchTheme.inkSecondary)
             }
@@ -235,11 +235,11 @@ struct WatchDetailView: View {
     private var syncHeadline: String {
         if manager.pairedPhonePubkey != nil {
             if manager.lastExportedBundleBytes > 0 {
-                return String(format: "X25519 零裸钥 (%.1f KB)", Double(manager.lastExportedBundleBytes) / 1024.0)
+                return String(format: "X25519 端到端加密 (%.1f KB)", Double(manager.lastExportedBundleBytes) / 1024.0)
             }
             return "X25519 已绑定配对 iPhone"
         }
-        return "本地血统加密封包"
+        return "本地端到端加密封包"
     }
 
     var body: some View {
@@ -248,7 +248,7 @@ struct WatchDetailView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.calmTurquoise)
-                Text("端到端加密接力")
+                Text("端到端加密同步")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(WatchTheme.inkPrimary)
                 Spacer()
@@ -259,12 +259,12 @@ struct WatchDetailView: View {
             .padding(.top, 4)
             .padding(.bottom, 2)
 
-            row("手腕与代际", "\(wearText) · 第 \(manager.currentGeneration) 代 (\(manager.stepCounter) 窗)")
+            row("佩戴与同步状态", "\(wearText) · 第 \(manager.currentGeneration) 版 (\(manager.stepCounter) 条)")
             row("密钥协商", syncHeadline)
             if let clue = manager.latestOwnerClueSummary, !clue.isEmpty {
-                row("主权线索重解释", clue)
+                row("已关联生活线索", clue)
             } else {
-                row("iPhone 确认", manager.phoneAckedGeneration > 0 ? "第 \(manager.phoneAckedGeneration) 代已对齐" : "等待配对回执")
+                row("iPhone 同步确认", manager.phoneAckedGeneration > 0 ? "已同步至第 \(manager.phoneAckedGeneration) 版" : "等待配对确认")
             }
 
             Spacer(minLength: 0)

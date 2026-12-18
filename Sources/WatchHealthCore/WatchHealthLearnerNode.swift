@@ -7,8 +7,8 @@ import Foundation
 /// Authoritative Apple Watch continual-learning writer node built purely on public `ChronosLearnKit` (`v0.6.17+`).
 ///
 /// Responsibilities:
-/// 1. Sub-millisecond ingestion of structured HealthKit physiological closed windows (`bio:*`) and wrist wear transitions (`device:wrist_wear`) into encrypted Hot `H` / paged Cold `C`.
-/// 2. Causal reinterpretation of prior cold experiences when owner lifestyle clues arrive (`chronos_learn_replay`).
+/// 1. Sub-millisecond ingestion of structured HealthKit physiological closed windows (`bio:*`) and wrist wear transitions (`device:wrist_wear`) into On-Device Encrypted Memory.
+/// 2. Causal reinterpretation of stored personal history when owner lifestyle clues arrive (`chronos_learn_replay`).
 /// 3. Zero-raw-key portable bundle export (`exportBundle(to:peerPubkey:)` or `passphrase`) for `WCSession.transferFile` point-to-point relay to the paired iPhone.
 public final class WatchHealthLearnerNode: @unchecked Sendable {
     public let memory: ChronosMemory
@@ -131,7 +131,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
         return (true, out)
     }
 
-    /// Records an optical/charger confirmed wrist wear state transition with bitemporal TTL.
+    /// Records an optical/charger confirmed wrist wear state transition with a time-bounded TTL.
     @discardableResult
     public func ingestWearState(_ wear: WristWearObservation) throws -> ChronosLearnIngestOutcome {
         guard wear.wearState != .unknown,
@@ -163,7 +163,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
     }
 
     /// Applies an owner lifestyle clue (e.g. "stayed up until 2:30am, drank double iced americano")
-    /// and triggers cold-experience causal reinterpretation (`chronos_learn_replay`).
+    /// and triggers causal reinterpretation of stored history (`chronos_learn_replay`).
     @discardableResult
     public func applyOwnerClue(_ clue: OwnerHealthClue) throws -> ChronosLearnReplayOutcome {
         guard !clue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

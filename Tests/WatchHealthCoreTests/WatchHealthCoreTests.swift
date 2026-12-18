@@ -310,4 +310,73 @@ final class WatchHealthCoreTests: XCTestCase {
         let parentEntries = try FileManager.default.contentsOfDirectory(atPath: tempRootURL.path)
         XCTAssertTrue(parentEntries.contains { $0.hasPrefix("phone_consecutive_synced_state.stale_vault_bak_") })
     }
+
+    func testStreamingHealthQuestionEmitsIncrementalTokensAndProtectsPrivacy() throws {
+        let watchDir = tempRootURL.appendingPathComponent("stream_watch_state", isDirectory: true)
+        let phoneDir = tempRootURL.appendingPathComponent("stream_phone_state", isDirectory: true)
+        let phoneKeystore = tempRootURL.appendingPathComponent("stream_phone_keystore", isDirectory: true)
+        let bundleURL = tempRootURL.appendingPathComponent("stream_relay/gen1.chronosbundle")
+
+        let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: phoneKeystore)
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir)
+        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        for obs in trace.baselineObservations {
+            _ = try watch.ingestObservation(obs)
+        }
+        for dev in trace.deviationObservations {
+            _ = try watch.ingestObservation(dev)
+        }
+        _ = try watch.applyOwnerClue(trace.ownerClue)
+        _ = try watch.commitAndExportBundle(to: bundleURL, peerPhonePubkey: phonePubkey)
+        watch.close()
+
+        let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneDir, keystoreDirURL: phoneKeystore)
+        defer { phone.close() }
+        _ = try phone.importWatchBundle(from: bundleURL)
+
+        var routeReadyFired = false
+        var streamedPieces: [String] = []
+        let grounded = try phone.streamHealthQuestion(
+            "昨晚熬夜 冰美式咖啡 hrv rhr sleep",
+            validAtIso: "2026-11-22T15:10:00Z",
+            fallbackTokenDelayMs: 0,
+            onRouteReady: { routed in
+                routeReadyFired = true
+                XCTAssertFalse(routed.zeroGateActive)
+                XCTAssertGreaterThan(routed.routedSlotCount, 0)
+            },
+            streamingLLM: { capsule, q, emit in
+                XCTAssertFalse(capsule.isEmpty)
+                for tok in ["根据您的", "近期健康记录，", "HRV 有所下降。"] {
+                    XCTAssertTrue(emit(tok))
+                }
+                return "根据您的近期健康记录，HRV 有所下降。"
+            },
+            onToken: { piece in
+                streamedPieces.append(piece)
+                return true
+            }
+        )
+        XCTAssertTrue(routeReadyFired)
+        XCTAssertEqual(streamedPieces.count, 3)
+        XCTAssertEqual(streamedPieces.joined(), grounded.answerText)
+        XCTAssertFalse(grounded.zeroGateActive)
+
+        // Verify progressive fallback streaming on unrelated query emits zero internal jargon
+        var oodPieces: [String] = []
+        let ood = try phone.streamHealthQuestion(
+            "量子快速傅里叶变换的渐近时间复杂度是多少？",
+            explicitModelDir: "/nonexistent_model_dir_for_fallback_test",
+            fallbackTokenDelayMs: 0,
+            streamingLLM: nil,
+            onToken: { piece in
+                oodPieces.append(piece)
+                return true
+            }
+        )
+        // Note: if local default model exists in ~/.cache, it uses ChronosInferKit; otherwise progressive fallback.
+        XCTAssertGreaterThan(oodPieces.count, 1)
+        XCTAssertFalse(ood.answerText.contains("ZERO_GATE"))
+        XCTAssertFalse(ood.answerText.contains("capsuleFormat"))
+    }
 }

@@ -30,13 +30,15 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
     @Published var latestBioObservedDate: Date? = nil
     @Published var liveTodaySteps: Int? = nil
     @Published var liveTodayActiveKcal: Int? = nil
-    @Published var silentStatusText: String = "ChronosLearnKit 纯内存/CPU 静默守护中"
+    @Published var silentStatusText: String = "本地加密记忆引擎静默守护中"
     @Published var latestSilentSummary: String = "戴上 Apple Watch 或点击「注入 5 日手腕记忆接力演示」，体验零云端上传的跨设备加密生理记忆学习。"
     @Published var personalizedPrompts: [PersonalizedPromptItem] = []
     @Published var routedAnswerMarkdown: String = ""
     @Published var routedCapsulePreview: String = ""
     @Published var routedSlotCount: Int = 0
     @Published var zeroGateActive: Bool = false
+    @Published var isStreamingInsight: Bool = false
+    @Published var usedOnDeviceLLM: Bool = false
     @Published var ownerClueInput: String = ""
     @Published var clueFeedbackBanner: String? = nil
     @Published var showInsightSheet: Bool = false
@@ -44,6 +46,8 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
     @Published var errorMessage: String? = nil
 
     private var phoneNode: PhoneHealthCompanionNode?
+    private var activeInsightTask: Task<Void, Never>?
+    private var activeInsightTokenSeq: UInt64 = 0
 
     override private init() {
         Self.configureSandboxEnvironment()
@@ -214,7 +218,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             let receipt = try node.importWatchBundle(from: bundleURL)
             syncedGeneration = Int(receipt.generationId)
             guardianState = .synced
-            silentStatusText = "已通过 X25519 零裸钥封包同步第 \(receipt.generationId) 代认知"
+            silentStatusText = "已通过 X25519 端到端加密同步第 \(receipt.generationId) 版健康记忆"
             refreshSummaryFromLocalState()
             writeRuntimeStatusReceipt(devicePubkey: phonePubkey)
         } catch {
@@ -317,7 +321,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
             )
             let result = try node.applyLocalClueAndPrepareWatchRelay(clue)
             ownerClueInput = ""
-            clueFeedbackBanner = "线索已加密入账并重解释历史生理记忆"
+            clueFeedbackBanner = "线索已加密记录并更新历史健康分析"
 
             if WCSession.isSupported(), WCSession.default.activationState == .activated {
                 var ctx = WCSession.default.applicationContext
@@ -337,27 +341,68 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         }
     }
 
-    /// Routes `question` through `ChronosLearnKit` (`capsuleFormat = .structuredAntiBleed = 3`).
-    /// Users can plug in any 3-line external or local LLM closure `(capsule, question) -> answer`.
+    /// Routes `question` against on-device encrypted memory, pops up the insight sheet immediately,
+    /// and streams the AI interpretation token-by-token onto `@MainActor` (`routedAnswerMarkdown`).
     func askMemoryGroundedInsight(question: String) {
+        activeInsightTask?.cancel()
+        phoneNode?.cancelActiveGeneration()
+        activeInsightTokenSeq &+= 1
+        let turnSeq = activeInsightTokenSeq
+
         do {
             let node = try ensureNode()
-            let summary = try node.analyzePersonalBaseline()
-            let ans = try node.askHealthQuestion(question) { routedCapsule, q in
-                Self.synthesizeDeterministicInsight(
-                    question: q,
-                    routedCapsule: routedCapsule,
-                    summary: summary
-                )
-            }
-            routedSlotCount = Int(ans.routedSlotCount)
-            zeroGateActive = ans.zeroGateActive
-            routedCapsulePreview = ans.capsule
-            routedAnswerMarkdown = ans.zeroGateActive
-                ? "**ZERO_GATE 零记忆门控已触发**：该问题与你的个人生理记忆无关，ChronosLearnKit 注入了 `0` 个健康记忆槽位，确保隐私零串槽泄漏。"
-                : ans.text
+            errorMessage = nil
+            routedAnswerMarkdown = ""
+            routedCapsulePreview = ""
+            routedSlotCount = 0
+            zeroGateActive = false
+            usedOnDeviceLLM = false
+            isStreamingInsight = true
             showInsightSheet = true
+
+            activeInsightTask = Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    let outcome = try node.streamHealthQuestion(
+                        question,
+                        fallbackTokenDelayMs: 16,
+                        onRouteReady: { routed in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeInsightTokenSeq == turnSeq else { return }
+                                self.routedSlotCount = Int(routed.routedSlotCount)
+                                self.zeroGateActive = routed.zeroGateActive
+                                self.routedCapsulePreview = routed.capsule
+                            }
+                        },
+                        onToken: { piece in
+                            if Task.isCancelled { return false }
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeInsightTokenSeq == turnSeq else { return }
+                                self.routedAnswerMarkdown += piece
+                            }
+                            return true
+                        }
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self, self.activeInsightTokenSeq == turnSeq else { return }
+                        if self.routedAnswerMarkdown.isEmpty {
+                            self.routedAnswerMarkdown = outcome.answerText
+                        }
+                        self.routedSlotCount = Int(outcome.routedSlotCount)
+                        self.zeroGateActive = outcome.zeroGateActive
+                        self.routedCapsulePreview = outcome.capsule
+                        self.usedOnDeviceLLM = outcome.usedOnDeviceLLM
+                        self.isStreamingInsight = false
+                    }
+                } catch {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.activeInsightTokenSeq == turnSeq else { return }
+                        self.isStreamingInsight = false
+                        self.errorMessage = error.localizedDescription
+                    }
+                }
+            }
         } catch {
+            isStreamingInsight = false
             errorMessage = error.localizedDescription
         }
     }
@@ -387,30 +432,6 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private static func synthesizeDeterministicInsight(
-        question: String,
-        routedCapsule: String,
-        summary: HealthCompanionSummary
-    ) -> String {
-        var md: [String] = []
-        md.append("### Chronos 端侧记忆路由解读")
-        md.append("已针对问题「**\(question)**」从加密 `H/C` 认知核检索出防串槽结构化记忆胶囊（`capsuleFormat = 3`）。")
-        let notable = summary.channelShifts.filter(\.isNotableShift)
-        if !notable.isEmpty {
-            md.append("\n#### 个体基线偏离摘要")
-            for s in notable {
-                let sign = s.deltaFromBaseline >= 0 ? "+" : ""
-                md.append("- **\(s.channel.uppercased())**：最新 `\(String(format: "%.1f", s.latestValue)) \(s.unit)` vs 个人基线 `\(String(format: "%.1f", s.baselineMean))`（`\(sign)\(String(format: "%.1f", s.deltaFromBaseline))`）")
-            }
-        }
-        if let clue = summary.recentOwnerClues.first {
-            md.append("\n#### 关联主观生活线索")
-            md.append("> \(clue.text)")
-        }
-        md.append("\n> *提示：你可在 `PhoneHealthCompanionNode.askHealthQuestion(_:externalLLM:)` 中用 3 行闭包接入 `ChronosInferKit` 本地模型或任意自定义推理引擎。*")
-        return md.joined(separator: "\n")
     }
 
     // MARK: - WCSessionDelegate
@@ -468,7 +489,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
                 let receipt = try node.importWatchBundle(from: stagingURL, passphrase: pass)
                 self.syncedGeneration = Int(receipt.generationId)
                 self.guardianState = .synced
-                self.silentStatusText = "已验签同步手表第 \(receipt.generationId) 代加密认知包"
+                self.silentStatusText = "已验签同步手表第 \(receipt.generationId) 版加密健康记忆"
                 self.refreshSummaryFromLocalState()
 
                 if WCSession.isSupported(), WCSession.default.activationState == .activated {
@@ -478,7 +499,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
                 }
             } catch {
                 self.guardianState = .rejected
-                self.errorMessage = "导入手表认知包失败：\(error.localizedDescription)"
+                self.errorMessage = "导入手表加密记忆失败：\(error.localizedDescription)"
             }
         }
     }

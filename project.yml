@@ -47,6 +47,8 @@ targets:
     dependencies:
       - package: ChronosAppleSDK
         product: ChronosLearnKit
+      - package: ChronosAppleSDK
+        product: ChronosInferKit
       - target: ChronosPulseIOSWidget
         embed: true
       - sdk: ActivityKit.framework

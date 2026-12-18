@@ -174,7 +174,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
             latestBioObservedDate = Date()
             latestClosedWindowDate = Date()
             try exportAndRelayCurrentGeneration(node: node, latestHR: 86.0, todaySteps: 6420, todayKcal: 318.0)
-            statusText = "已加密学习 \(stepCounter) 条窗口 · 零大模型"
+            statusText = "已本地加密记录 \(stepCounter) 条 · 无需大模型"
         } catch {
             guardianState = .failed
             statusText = "写入失败：\(error.localizedDescription)"
@@ -269,7 +269,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
                     todaySteps: todaySteps.map { Int($0) },
                     todayKcal: todayKcal
                 )
-                statusText = "已同步第 \(currentGeneration) 代认知"
+                statusText = "已同步第 \(currentGeneration) 版记忆"
             } else {
                 publishLiveSnapshot(
                     generationID: Int32(currentGeneration),
@@ -553,7 +553,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
             let clue = OwnerHealthClue(
                 timestampUtc: WatchHealthDateParser.formatUTC(),
                 topic: "owner_health_context",
-                text: "熬夜与双份冰美式已重解释"
+                text: "已关联熬夜与双份冰美式线索"
             )
             _ = try? node.applyOwnerClue(clue)
             latestOwnerClueSummary = clue.text

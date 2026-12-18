@@ -123,6 +123,6 @@ struct GreetingHeader: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("守护状态：\(info.label)，点按查看隐私与认知状态")
+        .accessibilityLabel("守护状态：\(info.label)，点按查看隐私与本地记忆状态")
     }
 }

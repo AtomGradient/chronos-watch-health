@@ -181,7 +181,7 @@ struct PulseLockScreenLiveCardView: View {
         if let lastObservedDate {
             Text("观测于 \(lastObservedDate, style: .relative)前")
         } else if state.sourceGenerationID > 0 {
-            Text("手表第 \(state.sourceGenerationID) 代")
+            Text("手表同步版本 #\(state.sourceGenerationID)")
         } else if state.activeChannelCount > 0 {
             Text("\(state.activeChannelCount) 项活跃节律")
         }

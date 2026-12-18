@@ -89,7 +89,7 @@ struct ChronosPulseWatchWidgetEntryView: View {
                 if let paused = offWristShortText {
                     Label("Pulse · \(paused)", systemImage: "waveform.path.ecg")
                 } else {
-                    Label("Pulse · Gen \(entry.generation)", systemImage: "waveform.path.ecg")
+                    Label("Pulse · #\(entry.generation)", systemImage: "waveform.path.ecg")
                 }
             default:
                 ZStack {
@@ -132,7 +132,7 @@ struct ChronosPulseWatchWidget: Widget {
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Chronos Pulse")
-        .description("在表盘安静显示手腕持续学习认知代际与在腕状态")
+        .description("在表盘安静显示手腕持续记忆同步状态与佩戴情况")
         .supportedFamilies(Self.supportedFamiliesList)
     }
 }

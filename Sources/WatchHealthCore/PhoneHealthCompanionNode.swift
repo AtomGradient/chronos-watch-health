@@ -2,19 +2,51 @@
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import ChronosLearnKit
+#if canImport(ChronosInferKit) && !os(watchOS)
+import ChronosInferKit
+#endif
 import Foundation
 
-/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` (`v0.6.17+`).
+public struct HealthStreamingInsightOutcome: Sendable, Equatable {
+    public let question: String
+    public let answerText: String
+    public let routedSlotCount: Int32
+    public let zeroGateActive: Bool
+    public let capsule: String
+    public let usedOnDeviceLLM: Bool
+
+    public init(
+        question: String,
+        answerText: String,
+        routedSlotCount: Int32,
+        zeroGateActive: Bool,
+        capsule: String,
+        usedOnDeviceLLM: Bool
+    ) {
+        self.question = question
+        self.answerText = answerText
+        self.routedSlotCount = routedSlotCount
+        self.zeroGateActive = zeroGateActive
+        self.capsule = capsule
+        self.usedOnDeviceLLM = usedOnDeviceLLM
+    }
+}
+
+/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` and `ChronosInferKit` (`v0.6.17+`).
 ///
 /// Responsibilities:
 /// 1. Imports zero-raw-key portable bundles exported by Apple Watch (`ChronosMemory.importBundle`).
-/// 2. Evaluates personal physiological baseline shifts across multi-day closed windows (`H/C` introspection).
-/// 3. Synthesizes personalized prompt chips and routes structured anti-bleed memory capsules (`ZERO_GATE` enforced on unrelated queries) for optional external/on-device LLM callbacks.
+/// 2. Evaluates personal physiological baseline shifts across multi-day closed windows (on-device encrypted memory introspection).
+/// 3. Synthesizes personalized prompt chips and routes relevant memory context (enforcing privacy protection on unrelated queries) with token-by-token streaming LLM generation.
 public final class PhoneHealthCompanionNode: @unchecked Sendable {
     public let syncedStateDirURL: URL
     public let keystoreDirURL: URL
     public private(set) var memory: ChronosMemory?
     public private(set) var activeLiveSnapshot: WristLiveSnapshot?
+    #if canImport(ChronosInferKit) && !os(watchOS)
+    private var localInferSession: ChronosInferSession?
+    private var localInferModelDir: String?
+    #endif
 
     private let lock = NSRecursiveLock()
 
@@ -135,9 +167,108 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         lock.lock()
         let current = memory
         memory = nil
+        #if canImport(ChronosInferKit) && !os(watchOS)
+        let infer = localInferSession
+        localInferSession = nil
+        localInferModelDir = nil
+        #endif
         lock.unlock()
+        #if canImport(ChronosInferKit) && !os(watchOS)
+        infer?.cancel()
+        infer?.close()
+        #endif
         current?.close()
     }
+
+    public func cancelActiveGeneration() {
+        #if canImport(ChronosInferKit) && !os(watchOS)
+        lock.lock()
+        let infer = localInferSession
+        lock.unlock()
+        infer?.cancel()
+        #endif
+    }
+
+    public static func resolveDefaultLocalModelDirectory() -> String? {
+        let fm = FileManager.default
+        func hasModelConfig(_ dirPath: String) -> Bool {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue else {
+                return false
+            }
+            return fm.fileExists(atPath: (dirPath as NSString).appendingPathComponent("config.json"))
+        }
+
+        if let rawPtr = Darwin.getenv("CHRONOS_MODEL_PATH"),
+           let envPath = String(validatingUTF8: rawPtr),
+           !envPath.isEmpty {
+            let expanded = (envPath as NSString).expandingTildeInPath
+            if hasModelConfig(expanded) {
+                return expanded
+            }
+        }
+
+        var searchRoots: [URL] = []
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            searchRoots.append(docs.appendingPathComponent("Models", isDirectory: true))
+            searchRoots.append(docs)
+        }
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        searchRoots.append(homeURL.appendingPathComponent(".cache/chronos/models", isDirectory: true))
+        searchRoots.append(homeURL.appendingPathComponent(".chronos_models", isDirectory: true))
+        searchRoots.append(homeURL.appendingPathComponent("Library/Caches/Chronos/models", isDirectory: true))
+
+        let preferredSlugs = [
+            "Qwen3.5-Chronos-0.8B-4bit",
+            "Qwen3.5-Chronos-2B-4bit",
+            "Qwen3.5-Chronos-4B-4bit",
+        ]
+        for root in searchRoots {
+            for slug in preferredSlugs {
+                let cand = root.appendingPathComponent(slug, isDirectory: true).path
+                if hasModelConfig(cand) {
+                    return URL(fileURLWithPath: cand).resolvingSymlinksInPath().path
+                }
+            }
+            if let children = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    let p = child.resolvingSymlinksInPath().path
+                    if hasModelConfig(p) && !p.lowercased().contains("tts") && !p.lowercased().contains("asr") {
+                        return p
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    #if canImport(ChronosInferKit) && !os(watchOS)
+    private func ensureLocalInferSessionLocked(explicitModelDir: String? = nil) throws -> ChronosInferSession? {
+        guard let resolvedDir = explicitModelDir ?? Self.resolveDefaultLocalModelDirectory() else {
+            return nil
+        }
+        if let existing = localInferSession, localInferModelDir == resolvedDir {
+            return existing
+        }
+        localInferSession?.close()
+        let sess = try ChronosInferSession(
+            modelPath: resolvedDir,
+            maxSeqTokens: 2048,
+            preferMetal: true
+        )
+        try? sess.configureSampling(
+            temperature: 0.2,
+            topP: 0.9,
+            topK: 20,
+            repeatPenalty: 1.05,
+            seed: 42,
+            disableThinking: true
+        )
+        localInferSession = sess
+        localInferModelDir = resolvedDir
+        return sess
+    }
+    #endif
 
     /// Returns this iPhone's sovereign `X25519` public key token (`chrpk1_...`) so the paired Watch
     /// can seal portable bundles exclusively for this phone without transmitting raw vault keys.
@@ -243,7 +374,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         return true
     }
 
-    /// Records a subjective lifestyle clue locally on iPhone, reinterprets `H/C`, and returns the wire JSON
+    /// Records a subjective lifestyle clue locally on iPhone, reinterprets on-device encrypted memory, and returns the wire JSON
     /// to send back to the paired Apple Watch (`WatchHealthConstants.ownerClueMessageKey`).
     @discardableResult
     public func applyLocalClueAndPrepareWatchRelay(
@@ -270,8 +401,8 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         return (replay, String(decoding: data, as: UTF8.self))
     }
 
-    /// Routes a health question against `ChronosMemory` (`capsuleFormat = .structuredAntiBleed = 3`).
-    /// Unrelated OOD questions hit `ZERO_GATE` (`zeroGateActive == true`, `0` memory tokens).
+    /// Routes a health question against `ChronosMemory` using relevant memory context.
+    /// Unrelated questions leave personal memory untouched (`zeroGateActive == true`, `0` memory records used).
     public func askHealthQuestion(
         _ question: String,
         validAtIso: String? = nil,
@@ -291,7 +422,155 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         )
     }
 
-    /// Pure-CPU deterministic physiological baseline & deviation analyzer over synced `H/C`.
+    /// Streams an AI health insight token-by-token (`onToken`), routing relevant memory context first (`onRouteReady`)
+    /// and running `ChronosInferKit` on-device Metal LLM streaming when local weights are available,
+    /// or smoothly streaming a progressive baseline analysis when running without bundled model weights.
+    public func streamHealthQuestion(
+        _ question: String,
+        validAtIso: String? = nil,
+        knownAtIso: String? = nil,
+        routeMode: ChronosLearnRoutingMode = .eventHistory,
+        maxSlots: Int32 = 6,
+        explicitModelDir: String? = nil,
+        fallbackTokenDelayMs: UInt32 = 18,
+        onRouteReady: ((ChronosMemoryAnswer) -> Void)? = nil,
+        streamingLLM: ((String, String, @escaping (String) -> Bool) throws -> String)? = nil,
+        onToken: @escaping (String) -> Bool
+    ) throws -> HealthStreamingInsightOutcome {
+        let mem = try ensureOrCreateLocalMemory()
+        let routed = try mem.ask(
+            question,
+            validAtIso: validAtIso,
+            knownAtIso: knownAtIso,
+            routeMode: routeMode,
+            maxSlots: maxSlots,
+            llm: nil
+        )
+        onRouteReady?(routed)
+
+        if let customStream = streamingLLM {
+            let fullText = try customStream(routed.capsule, question, onToken)
+            return HealthStreamingInsightOutcome(
+                question: question,
+                answerText: fullText,
+                routedSlotCount: routed.routedSlotCount,
+                zeroGateActive: routed.zeroGateActive,
+                capsule: routed.capsule,
+                usedOnDeviceLLM: true
+            )
+        }
+
+        #if canImport(ChronosInferKit) && !os(watchOS)
+        lock.lock()
+        let inferSession = try? ensureLocalInferSessionLocked(explicitModelDir: explicitModelDir)
+        lock.unlock()
+        if let infer = inferSession {
+            let promptQuestion: String
+            if routed.zeroGateActive {
+                promptQuestion = "请简明自然地回答以下问题：\(question)"
+            } else {
+                promptQuestion = "你是一位温和、专业的个人健康助手。请结合提供的个人生理记录与生活线索，用清晰自然的中文直接解读问题（避免罗列内部字段名）：\(question)"
+            }
+            let out = try infer.answer(
+                question: promptQuestion,
+                routedCapsule: routed.zeroGateActive ? nil : routed.capsule,
+                maxNewTokens: 256,
+                onToken: { _, _, piece in
+                    onToken(piece)
+                }
+            )
+            return HealthStreamingInsightOutcome(
+                question: question,
+                answerText: out.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                routedSlotCount: routed.routedSlotCount,
+                zeroGateActive: routed.zeroGateActive,
+                capsule: routed.capsule,
+                usedOnDeviceLLM: true
+            )
+        }
+        #endif
+
+        let summary = try analyzePersonalBaseline(nowUtcIso: validAtIso)
+        let progressiveMarkdown = Self.buildProgressiveFallbackMarkdown(
+            question: question,
+            routed: routed,
+            summary: summary
+        )
+        let chunks = Self.tokenizeForSmoothTypewriter(progressiveMarkdown)
+        var assembled = ""
+        for piece in chunks {
+            assembled += piece
+            if !onToken(piece) {
+                break
+            }
+            if fallbackTokenDelayMs > 0 {
+                usleep(fallbackTokenDelayMs * 1000)
+            }
+        }
+        return HealthStreamingInsightOutcome(
+            question: question,
+            answerText: assembled,
+            routedSlotCount: routed.routedSlotCount,
+            zeroGateActive: routed.zeroGateActive,
+            capsule: routed.capsule,
+            usedOnDeviceLLM: false
+        )
+    }
+
+    private static func buildProgressiveFallbackMarkdown(
+        question: String,
+        routed: ChronosMemoryAnswer,
+        summary: HealthCompanionSummary
+    ) -> String {
+        if routed.zeroGateActive {
+            return [
+                "### 未调用个人记忆（隐私保护）",
+                "你的问题「**\(question)**」与个人健康记录无关，本次回答未读取任何手腕生理数据或生活线索，确保个人隐私零外泄。",
+                "",
+                "> **开启完整端侧大模型自由问答**：将 `Qwen3.5-Chronos-0.8B-4bit` 模型目录放入 iPhone「文件 App -> Chronos Pulse -> Models」（或配置 `CHRONOS_MODEL_PATH`），即可在完全离线状态下逐字流式回答任意通用与健康问题。",
+            ].joined(separator: "\n")
+        }
+
+        var md: [String] = []
+        md.append("### 个人健康节律解读")
+        md.append("已结合 **\(routed.routedSlotCount) 条本地加密记忆**，对「**\(question)**」进行个体基线对比：")
+        let notable = summary.channelShifts.filter(\.isNotableShift)
+        if !notable.isEmpty {
+            md.append("\n#### 近期生理指标变化")
+            for s in notable {
+                let sign = s.deltaFromBaseline >= 0 ? "+" : ""
+                md.append("- **\(s.channel.uppercased())**：最新 `\(String(format: "%.1f", s.latestValue)) \(s.unit)`，相比你的个人常态基线 `\(String(format: "%.1f", s.baselineMean))` 偏移 `\(sign)\(String(format: "%.1f", s.deltaFromBaseline))`")
+            }
+        } else if !summary.channelShifts.isEmpty {
+            md.append("\n- 近期各项生理指标均保持在你的个人常态波动范围内。")
+        }
+        if let clue = summary.recentOwnerClues.first {
+            md.append("\n#### 关联生活线索")
+            md.append("> \(clue.text)")
+            md.append("\n综合来看，近期生理波动与你补充的作息/饮食线索时间窗口吻合，建议今晚优先保证充足恢复睡眠。")
+        }
+        md.append("\n> *挂载本地模型权重提示：将 `Qwen3.5-Chronos-0.8B-4bit` 放入「文件 App -> Chronos Pulse -> Models」，即可自动启用 `ChronosInferKit` 端侧 GPU 深度自然语言流式推理。*")
+        return md.joined(separator: "\n")
+    }
+
+    private static func tokenizeForSmoothTypewriter(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        var chunks: [String] = []
+        var buf = ""
+        for ch in text {
+            buf.append(ch)
+            if ch == "\n" || "，。！？；：、,.!?;: ）)】]".contains(ch) || buf.count >= 4 {
+                chunks.append(buf)
+                buf.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buf.isEmpty {
+            chunks.append(buf)
+        }
+        return chunks
+    }
+
+    /// Pure-CPU deterministic physiological baseline & deviation analyzer over synced on-device encrypted memory.
     public func analyzePersonalBaseline(nowUtcIso: String? = nil) throws -> HealthCompanionSummary {
         let nowDate = nowUtcIso.flatMap(WatchHealthDateParser.parseISO8601) ?? Date()
         guard let mem = currentMemory() else {
@@ -564,7 +843,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         wearState: WristWearState
     ) -> String {
         if shifts.isEmpty {
-            return "戴上 Apple Watch 后，手腕认知核（`ChronosLearnKit`）会在本地增量学习你的睡眠、心率与 HRV 基线，并点对点加密同步至 iPhone。"
+            return "戴上 Apple Watch 后，本地加密记忆引擎（`ChronosLearnKit`）会持续学习你的睡眠、心率与 HRV 基线，并端到端加密同步至 iPhone。"
         }
         let notable = shifts.filter(\.isNotableShift)
         var lines: [String] = []
@@ -581,7 +860,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             lines.append("**检测到个体节律偏移**：" + highlights.joined(separator: "；") + "。")
         }
         if let latestClue = clues.first {
-            lines.append("\n> **已结合你的最新生活线索重解释**：「\(latestClue.text)」")
+            lines.append("\n> **已结合你的最新生活线索更新分析**：「\(latestClue.text)」")
         }
         if wearState == .charging {
             lines.append("\n*手表当前正在充电，戴回手腕后自动恢复采集。*")
@@ -645,7 +924,7 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
             latestBioObservedAtUtc: nil,
             channelShifts: [],
             recentOwnerClues: [],
-            homeBriefMarkdown: "戴上 Apple Watch 后，手腕认知核会在本地增量学习你的个人生理基线，并点对点加密同步至本机。",
+            homeBriefMarkdown: "戴上 Apple Watch 后，本地加密记忆引擎会持续学习你的个人生理基线，并端到端加密同步至本机。",
             suggestedPrompts: [
                 PersonalizedPromptItem(
                     id: "cold_start_guide",

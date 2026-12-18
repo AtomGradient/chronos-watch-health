@@ -103,7 +103,7 @@ struct HomeView: View {
                     .foregroundStyle(accent)
                 Spacer()
                 if manager.syncedGeneration > 0 {
-                    Text("Gen \(manager.syncedGeneration)")
+                    Text("同步版本 #\(manager.syncedGeneration)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(PulseTheme.inkSecondary)
                 }
@@ -119,7 +119,7 @@ struct HomeView: View {
                 manager.askMemoryGroundedInsight(question: q)
             } label: {
                 HStack(spacing: 6) {
-                    Text("查看结构化记忆胶囊与解读")
+                    Text("查看 AI 流式健康解读")
                         .font(.subheadline.weight(.semibold))
                     Image(systemName: "arrow.right")
                         .font(.footnote.weight(.semibold))
@@ -152,7 +152,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(manager.isSimulatingDemo ? "正在加密封包并接力导入…" : "免真表一键体验：注入 5 日手腕记忆接力")
                         .font(.subheadline.weight(.semibold))
-                    Text("模拟 Watch 写入 5 日生理窗口 -> X25519 零裸钥封包 -> iPhone 解密分析")
+                    Text("模拟 Watch 写入 5 日健康记录 -> X25519 端到端加密 -> iPhone 解密分析")
                         .font(.caption2)
                         .opacity(0.85)
                 }
@@ -169,7 +169,7 @@ struct HomeView: View {
 
     private var promptsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("向手腕记忆提问（含 ZERO_GATE 验证）")
+            Text("向手腕记忆提问")
                 .font(.headline)
                 .foregroundStyle(PulseTheme.inkPrimary)
 
@@ -197,10 +197,10 @@ struct HomeView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("输入健康问题，或输入无关问题测试 ZERO_GATE…", text: $customQuestion)
+                TextField("输入健康问题，或输入任意日常问题体验隐私保护…", text: $customQuestion)
                     .font(.subheadline)
                     .foregroundStyle(PulseTheme.inkPrimary)
-                Button("路由") {
+                Button("提问") {
                     let q = customQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !q.isEmpty else { return }
                     customQuestion = ""
@@ -220,7 +220,7 @@ struct HomeView: View {
 
     private var clueSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("补充今日生活线索（重解释旧经历）")
+            Text("补充今日生活线索（关联历史健康记忆）")
                 .font(.headline)
                 .foregroundStyle(PulseTheme.inkPrimary)
 
@@ -261,7 +261,7 @@ struct HomeView: View {
             HStack(spacing: 10) {
                 Image(systemName: "lock.shield")
                     .foregroundStyle(PulseTheme.accentSage)
-                Text("查看认知代际、Hot H / Cold C 槽位与端侧隐私证明")
+                Text("查看同步版本、本地加密记忆与端侧隐私状态")
                     .font(.footnote)
                     .foregroundStyle(PulseTheme.inkSecondary)
                 Spacer()
@@ -288,17 +288,34 @@ struct InsightDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 12) {
-                        Label("路由槽位: \(manager.routedSlotCount)", systemImage: "memorychip")
-                        Label(manager.zeroGateActive ? "ZERO_GATE: ON" : "Format: 3 (Anti-Bleed)", systemImage: "shield.lefthalf.filled")
+                        Label(
+                            manager.zeroGateActive
+                                ? "未调用个人记忆（隐私保护）"
+                                : "已参考 \(manager.routedSlotCount) 条本地加密记忆",
+                            systemImage: manager.zeroGateActive ? "shield.lefthalf.filled" : "lock.doc"
+                        )
+                        if manager.isStreamingInsight {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("流式生成中…")
+                            }
+                        } else if manager.usedOnDeviceLLM {
+                            Label("端侧模型直出", systemImage: "sparkles")
+                        }
                     }
-                    .font(.caption.monospaced())
+                    .font(.caption)
                     .foregroundStyle(PulseTheme.accentSage)
 
-                    MarkdownInsightView(markdown: manager.routedAnswerMarkdown)
+                    MarkdownInsightView(
+                        markdown: manager.routedAnswerMarkdown.isEmpty && manager.isStreamingInsight
+                            ? "正在结合本地加密记忆生成解读…"
+                            : manager.routedAnswerMarkdown
+                    )
 
                     if !manager.routedCapsulePreview.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("ChronosLearnKit 结构化防串槽记忆胶囊 (Raw Capsule)")
+                            Text("相关记忆摘要")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(PulseTheme.inkSecondary)
                             Text(manager.routedCapsulePreview)
@@ -314,7 +331,7 @@ struct InsightDetailSheet: View {
                 .padding(20)
             }
             .background(PulseTheme.bgCanvas.ignoresSafeArea())
-            .navigationTitle("端侧记忆路由详情")
+            .navigationTitle("个人健康流式解读")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -333,18 +350,18 @@ struct PrivacyStatusSheet: View {
         NavigationStack {
             List {
                 Section("隐私与安全架构") {
-                    Text("100% 绑定公网 ChronosLearnKit (v0.6.17+)，零云端上传")
-                    Text("Apple Watch 与 iPhone 之间采用 X25519 设备公钥封装便携认知包（零裸密钥暴露）")
+                    Text("100% 本地运行（ChronosKit v0.6.17+），生理数据与生活线索零云端上传")
+                    Text("Apple Watch 与 iPhone 之间采用 X25519 设备公钥端到端加密同步")
                 }
-                Section("H/C 认知核实时状态") {
-                    LabeledContent("当前同步代际", value: "Gen \(manager.syncedGeneration)")
-                    LabeledContent("近期活跃槽位 (Hot H)", value: "\(manager.activeHotSlots)")
-                    LabeledContent("加密分页冷档案 (Cold C)", value: "\(manager.coldRecordCount)")
-                    LabeledContent("首要关注通道", value: manager.topLocusKey)
+                Section("本地加密记忆实时状态") {
+                    LabeledContent("当前同步版本", value: "#\(manager.syncedGeneration)")
+                    LabeledContent("近期活跃记忆", value: "\(manager.activeHotSlots) 条")
+                    LabeledContent("历史加密档案", value: "\(manager.coldRecordCount) 条")
+                    LabeledContent("当前关注指标", value: LocusPresentation.resolve(manager.topLocusKey).title)
                     LabeledContent("状态说明", value: manager.silentStatusText)
                 }
             }
-            .navigationTitle("隐私与认知状态")
+            .navigationTitle("隐私与记忆状态")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

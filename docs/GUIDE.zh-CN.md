@@ -35,7 +35,7 @@ xcodebuild -project ChronosWatchHealthApp.xcodeproj \
 
 ### 手表端记录与公钥加密导出
 
-[`Sources/WatchHealthCore/WatchHealthLearnerNode.swift`](../Sources/WatchHealthCore/WatchHealthLearnerNode.swift) 按闭合时间窗口写入传感器观测，并针对配对手机的 X25519 公钥令牌（`chrpk1_...`）导出加密数据包：
+[`Sources/WatchHealthCore/WatchHealthLearnerNode.swift`](../Sources/WatchHealthCore/WatchHealthLearnerNode.swift) 按时间窗口写入传感器观测，并针对配对手机的 X25519 公钥令牌（`chrpk1_...`）导出加密数据包：
 
 ```swift
 import ChronosLearnKit
