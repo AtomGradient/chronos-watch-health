@@ -16,6 +16,10 @@ let package = Package(
             name: "WatchHealthCore",
             targets: ["WatchHealthCore"]
         ),
+        .executable(
+            name: "ChronosPulse",
+            targets: ["ChronosPulse"]
+        ),
     ],
     dependencies: [
         .package(url: "https://github.com/AtomGradient/chronos-kit.git", from: "0.6.17"),
@@ -28,6 +32,24 @@ let package = Package(
                 .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.macOS, .iOS])),
             ],
             path: "Sources/WatchHealthCore"
+        ),
+        .executableTarget(
+            name: "ChronosPulse",
+            dependencies: [
+                "WatchHealthCore",
+                .product(name: "ChronosLearnKit", package: "chronos-kit"),
+                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.macOS, .iOS])),
+            ],
+            path: "iOSApp/Sources",
+            linkerSettings: [
+                .linkedFramework("ActivityKit", .when(platforms: [.iOS])),
+                .linkedFramework("HealthKit", .when(platforms: [.iOS])),
+                .linkedFramework("SwiftUI", .when(platforms: [.iOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("UserNotifications", .when(platforms: [.iOS])),
+                .linkedFramework("WatchConnectivity", .when(platforms: [.iOS])),
+                .linkedFramework("WidgetKit", .when(platforms: [.iOS])),
+            ]
         ),
         .testTarget(
             name: "WatchHealthCoreTests",

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 #if canImport(WatchHealthCore)
 import WatchHealthCore
@@ -126,3 +127,4 @@ struct GreetingHeader: View {
         .accessibilityLabel("守护状态：\(info.label)，点按查看隐私与本地记忆状态")
     }
 }
+#endif

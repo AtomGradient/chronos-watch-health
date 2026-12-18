@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
+#if os(iOS)
 import SwiftUI
 #if canImport(WatchHealthCore)
 import WatchHealthCore
@@ -371,3 +372,9 @@ struct PrivacyStatusSheet: View {
         }
     }
 }
+#else
+@main
+struct ChronosPulseHostStub {
+    static func main() {}
+}
+#endif

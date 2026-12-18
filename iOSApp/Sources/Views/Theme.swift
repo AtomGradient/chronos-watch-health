@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -78,3 +79,4 @@ enum PulseTheme {
         )
     }
 }
+#endif

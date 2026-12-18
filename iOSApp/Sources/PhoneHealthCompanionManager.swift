@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
+#if os(iOS)
 import ActivityKit
 import ChronosLearnKit
 import Foundation
@@ -532,3 +533,4 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         }
     }
 }
+#endif

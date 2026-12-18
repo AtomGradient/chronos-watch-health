@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /* MARK: - Native Block + Inline Markdown Renderer (Streaming-Safe) */
@@ -369,3 +370,4 @@ struct MarkdownInsightView: View {
         }
     }
 }
+#endif
