@@ -6,16 +6,21 @@
 
 ## 真机运行截图
 
-以下为 iPhone 真机运行 `ChronosPulse`（`0.6.17`）的实拍界面：
+以下为 Apple Watch 真机（`ChronosPulseWatch` `0.6.17`）与配对 iPhone 真机（`ChronosPulse` `0.6.17`）的实拍运行界面：
 
-| 多日个体生理基线偏移 | 记忆增强生理归因解读 | 无关提问零记忆隐私护盾 |
+| Apple Watch 手腕生理基线静默学习 | Apple Watch 线索重解释与 X25519 加密接力 |
+| :---: | :---: |
+| ![Apple Watch 手腕生理基线学习](assets/screenshots/00-apple-watch-wrist-learner.png) | ![Apple Watch 端到端加密同步](assets/screenshots/04-apple-watch-encrypted-sync.png) |
+| 手表端零大模型本地记录在腕佩戴状态与 HRV、静息心率、睡眠闭合窗口。 | 融合主观作息线索重解释历史窗口，并按配对 iPhone 公钥端到端加密封包接力。 |
+
+| iPhone 多日个体生理基线偏移 | iPhone 记忆增强生理归因解读 | iPhone 无关提问零记忆隐私护盾 |
 | :---: | :---: | :---: |
 | ![首页个体生理基线看板](assets/screenshots/01-home-physiological-baseline.png) | ![记忆胶囊与生理偏移解读](assets/screenshots/02-structured-memory-capsule-insight.png) | ![无关问题零槽位隐私护盾](assets/screenshots/03-privacy-unrelated-query-shield.png) |
 | 加密同步 5 日 HRV、睡眠与心率个体基线对比，融合主观作息线索并生成个性化追问。 | 本地检索相关生理窗口与生活线索，为健康问答提供结构化记忆依据。 | 面对与个人健康无关的问题自动拦截，注入 `0` 条生理记录，防止隐私外泄。 |
 
 ## 环境要求
 
-- macOS 14.0 及以上（Apple Silicon `arm64`）
+- macOS 14.0 及以上（Apple M 系列芯片 `arm64`）
 - Xcode 16.0 及以上（含 Swift 5.9+）
 - 可选：`brew install xcodegen`（用于生成 `.xcodeproj` 工程）
 

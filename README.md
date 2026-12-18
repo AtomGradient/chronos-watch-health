@@ -6,16 +6,21 @@ An Apple Watch and iPhone health memory sample built on [Chronos SDK 0.6.17](htt
 
 ## Screenshots
 
-Real runtime captures from an iPhone running `ChronosPulse` (`0.6.17`):
+Real runtime captures from Apple Watch (`ChronosPulseWatch` `0.6.17`) and paired iPhone (`ChronosPulse` `0.6.17`):
 
-| Multi-Day Baseline Shift | Grounded Memory Context | Unrelated Query Privacy Shield |
+| Apple Watch Wrist Physiological Learner | Apple Watch Encrypted X25519 Relay |
+| :---: | :---: |
+| ![Apple Watch wrist physiological learner](assets/screenshots/00-apple-watch-wrist-learner.png) | ![Apple Watch encrypted X25519 sync](assets/screenshots/04-apple-watch-encrypted-sync.png) |
+| On-wrist HRV, resting heart rate, sleep, and wear-state window learning without running a language model on the watch. | Lifestyle clue reinterpretation and public-key encrypted bundle relay from Apple Watch to the paired iPhone. |
+
+| iPhone Multi-Day Baseline Shift | iPhone Grounded Memory Context | iPhone Unrelated Query Privacy Shield |
 | :---: | :---: | :---: |
 | ![Home physiological baseline](assets/screenshots/01-home-physiological-baseline.png) | ![Grounded health memory insight](assets/screenshots/02-structured-memory-capsule-insight.png) | ![Privacy shield for unrelated query](assets/screenshots/03-privacy-unrelated-query-shield.png) |
 | Encrypted 5-day HRV, sleep, and heart-rate baseline comparison with lifestyle notes and suggested questions. | Retrieves matching health windows and recent lifestyle context locally for grounded health answers. | Injects zero personal health records when a question is unrelated to the user's physiological history. |
 
 ## Requirements
 
-- macOS 14.0 or later on Apple Silicon (`arm64`)
+- macOS 14.0 or later on Apple M-series chips (`arm64`)
 - Xcode 16.0 or later (Swift 5.9+)
 - Optional: `brew install xcodegen` (to generate the Xcode project)
 

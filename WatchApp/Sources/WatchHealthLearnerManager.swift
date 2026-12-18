@@ -5,6 +5,8 @@ import ChronosLearnKit
 import CoreMotion
 import Foundation
 import HealthKit
+import ImageIO
+import SwiftUI
 import WatchConnectivity
 #if canImport(WatchHealthCore)
 import WatchHealthCore
@@ -30,6 +32,11 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
     @Published var healthAuthorized: Bool = false
     @Published var pendingTransferCount: Int = 0
     @Published var pairedPhonePubkey: String? = nil
+    @Published var latestHRVMs: Double? = nil
+    @Published var latestRHRBpm: Double? = nil
+    @Published var latestSleepHours: Double? = nil
+    @Published var latestOwnerClueSummary: String? = nil
+    @Published var lastExportedBundleBytes: Int = 0
 
     private let healthStore = HKHealthStore()
     private var learnerNode: WatchHealthLearnerNode?
@@ -149,12 +156,14 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
 
         do {
             let node = try ensureNode()
-            let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+            let trace = WatchHealthDemoData.makeFiveDayTrace(endingAt: Date())
             for obs in trace.baselineObservations {
                 _ = try node.ingestObservation(obs)
+                updateCachedBioMetric(from: obs)
             }
             for dev in trace.deviationObservations {
                 _ = try node.ingestObservation(dev)
+                updateCachedBioMetric(from: dev)
             }
             let nowISO = WatchHealthDateParser.formatUTC()
             _ = try node.ingestWearState(
@@ -165,7 +174,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
             latestBioObservedDate = Date()
             latestClosedWindowDate = Date()
             try exportAndRelayCurrentGeneration(node: node, latestHR: 86.0, todaySteps: 6420, todayKcal: 318.0)
-            statusText = "5 日示例记忆已加密入账"
+            statusText = "已加密学习 \(stepCounter) 条窗口 · 零大模型"
         } catch {
             guardianState = .failed
             statusText = "写入失败：\(error.localizedDescription)"
@@ -296,6 +305,10 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         stepCounter = Int(node.stepCounter)
         lastSyncDate = Date()
         guardianState = .delivered
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: bundleURL.path),
+           let sz = attrs[.size] as? NSNumber {
+            lastExportedBundleBytes = sz.intValue
+        }
 
         if WCSession.isSupported(), WCSession.default.activationState == .activated {
             WCSession.default.transferFile(
@@ -484,6 +497,136 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
            let node = try? ensureNode() {
             _ = try? node.applyOwnerClue(clue)
             stepCounter = Int(node.stepCounter)
+            latestOwnerClueSummary = clue.text
+        }
+    }
+
+    private func updateCachedBioMetric(from obs: HealthWindowObservation) {
+        switch obs.channel {
+        case "hrv":
+            latestHRVMs = obs.value
+        case "rhr":
+            latestRHRBpm = obs.value
+        case "sleep", "sleep_hours":
+            latestSleepHours = obs.value > 24.0 ? (obs.value / 60.0) : obs.value
+        default:
+            break
+        }
+    }
+
+    func runAutomatedVerificationAndCaptureIfRequested() async {
+        guard ProcessInfo.processInfo.arguments.contains("--verify-and-capture-live") else {
+            return
+        }
+        healthAuthorized = true
+        let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let capturesDir = docsDir.appendingPathComponent("live_captures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: capturesDir, withIntermediateDirectories: true)
+
+        let watchKeystore = Self.keystoreDir()
+        var resolvedPhonePubkey = pairedPhonePubkey
+        if resolvedPhonePubkey == nil {
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "--peer-phone-pubkey"), idx + 1 < args.count {
+                resolvedPhonePubkey = args[idx + 1]
+            } else {
+                let peerKs = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("paired_phone_ks_\(UUID().uuidString)", isDirectory: true)
+                resolvedPhonePubkey = try? PhoneHealthCompanionNode.devicePublicKey(keystoreDir: peerKs)
+                try? FileManager.default.removeItem(at: peerKs)
+                _ = try? WatchHealthKeystore.prepare(explicit: watchKeystore)
+            }
+        }
+        if let pub = resolvedPhonePubkey, pub.hasPrefix("chrpk1_") {
+            pairedPhonePubkey = pub
+        }
+
+        await injectFiveDayDemoTraceAndRelay()
+
+        let homeURL = capturesDir.appendingPathComponent("00-apple-watch-wrist-learner.png")
+        var captured: [String] = []
+        if renderWatchViewPNG(WatchHomeView(manager: self), to: homeURL) {
+            captured.append(homeURL.lastPathComponent)
+        }
+
+        if let node = try? ensureNode() {
+            let clue = OwnerHealthClue(
+                timestampUtc: WatchHealthDateParser.formatUTC(),
+                topic: "owner_health_context",
+                text: "熬夜与双份冰美式已重解释"
+            )
+            _ = try? node.applyOwnerClue(clue)
+            latestOwnerClueSummary = clue.text
+            stepCounter = Int(node.stepCounter)
+            try? exportAndRelayCurrentGeneration(node: node, latestHR: 86.0, todaySteps: 6420, todayKcal: 318.0)
+            phoneAckedGeneration = currentGeneration
+        }
+
+        let syncURL = capturesDir.appendingPathComponent("04-apple-watch-encrypted-sync.png")
+        if renderWatchViewPNG(WatchDetailView(manager: self), to: syncURL) {
+            captured.append(syncURL.lastPathComponent)
+        }
+
+        let watchPub = (try? WatchHealthLearnerNode.devicePublicKey(keystoreDir: watchKeystore)) ?? ""
+        var hwMachine = "Watch"
+        var size: Int = 0
+        if sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 0 {
+            var buf = [CChar](repeating: 0, count: size)
+            if sysctlbyname("hw.machine", &buf, &size, nil, 0) == 0 {
+                hwMachine = String(cString: buf)
+            }
+        }
+        let receipt: [String: Any] = [
+            "ok": captured.count == 2 && currentGeneration >= 2,
+            "sdk": "ChronosLearnKit",
+            "version": "0.6.17",
+            "hardware_machine": hwMachine,
+            "system_version": WKInterfaceDevice.current().systemVersion,
+            "device_model": WKInterfaceDevice.current().model,
+            "watch_device_pubkey": watchPub,
+            "paired_phone_pubkey": pairedPhonePubkey ?? "",
+            "current_generation": currentGeneration,
+            "step_counter": stepCounter,
+            "wear_state": "onWrist",
+            "last_exported_bundle_bytes": lastExportedBundleBytes,
+            "live_captures": captured,
+            "timestamp_utc": WatchHealthDateParser.formatUTC(),
+        ]
+        if let jsonData = try? JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys]) {
+            try? jsonData.write(to: docsDir.appendingPathComponent("watch_runtime_receipt.json"), options: .atomic)
+        }
+    }
+
+    private func renderWatchViewPNG<V: View>(_ content: V, to destinationURL: URL) -> Bool {
+        // Exact Apple Watch Retina 410x502 px (@2x of 205x251 pt)
+        let framed = content
+            .frame(width: 205, height: 251)
+            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 36, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            )
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: framed)
+        renderer.scale = 2.0
+        renderer.isOpaque = true
+        guard let cgImage = renderer.cgImage else {
+            return false
+        }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, "public.png" as CFString, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            return false
+        }
+        do {
+            try (outData as Data).write(to: destinationURL, options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 

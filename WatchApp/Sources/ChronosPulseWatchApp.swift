@@ -20,8 +20,12 @@ struct ChronosPulseWatchApp: App {
     var body: some Scene {
         WindowGroup {
             WatchContentView(manager: manager)
-                .onAppear {
-                    manager.startSilentMonitoring()
+                .task {
+                    if ProcessInfo.processInfo.arguments.contains("--verify-and-capture-live") {
+                        await manager.runAutomatedVerificationAndCaptureIfRequested()
+                    } else {
+                        manager.startSilentMonitoring()
+                    }
                 }
         }
     }
@@ -98,8 +102,33 @@ struct WatchHomeView: View {
         }
     }
 
+    private var metricsSummaryLine: String? {
+        var parts: [String] = []
+        if let hrv = manager.latestHRVMs {
+            parts.append("HRV \(Int(hrv.rounded()))ms")
+        }
+        if let rhr = manager.latestRHRBpm {
+            parts.append("RHR \(Int(rhr.rounded()))")
+        }
+        if let slp = manager.latestSleepHours {
+            parts.append(String(format: "睡眠 %.1fh", slp))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
+            HStack {
+                Text("Pulse")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(WatchTheme.calmTurquoise)
+                Spacer()
+                Text(manager.currentGeneration > 0 ? "Gen \(manager.currentGeneration)" : "v0.6.17")
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(WatchTheme.inkSecondary)
+            }
+            .padding(.horizontal, 4)
+
             Spacer(minLength: 0)
 
             ZStack {
@@ -112,7 +141,7 @@ struct WatchHomeView: View {
                         ),
                         lineWidth: 5
                     )
-                    .frame(width: 48, height: 48)
+                    .frame(width: 44, height: 44)
                 Image(systemName: ringSymbol)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(ringColor)
@@ -123,7 +152,17 @@ struct WatchHomeView: View {
                 .fontDesign(.rounded)
                 .foregroundStyle(WatchTheme.inkPrimary)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(1)
+
+            if let metrics = metricsSummaryLine {
+                Text(metrics)
+                    .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                    .foregroundStyle(WatchTheme.calmTurquoise)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(WatchTheme.bgSurface.opacity(0.88), in: Capsule())
+                    .lineLimit(1)
+            }
 
             Text(manager.statusText)
                 .font(.caption2)
@@ -167,9 +206,16 @@ struct WatchHomeView: View {
                 }
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: [WatchTheme.calmTurquoise.opacity(0.24), WatchTheme.bgCanvas],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .containerBackground(WatchTheme.calmTurquoise.gradient.opacity(0.30), for: .tabView)
     }
 }
@@ -186,33 +232,75 @@ struct WatchDetailView: View {
         }
     }
 
+    private var syncHeadline: String {
+        if manager.pairedPhonePubkey != nil {
+            if manager.lastExportedBundleBytes > 0 {
+                return String(format: "X25519 零裸钥 (%.1f KB)", Double(manager.lastExportedBundleBytes) / 1024.0)
+            }
+            return "X25519 已绑定配对 iPhone"
+        }
+        return "本地血统加密封包"
+    }
+
     var body: some View {
-        List {
-            Section {
-                row("手腕状态", wearText)
-                row("认知代际", "第 \(manager.currentGeneration) 代")
-                row("已学习窗口", "\(manager.stepCounter) 条")
-                row("归档待传", "\(manager.pendingTransferCount)")
-                row("iPhone 确认", manager.phoneAckedGeneration > 0 ? "第 \(manager.phoneAckedGeneration) 代" : "等待回执")
-                row("安全密钥协商", manager.pairedPhonePubkey != nil ? "X25519 已绑定" : "本地血统封包")
-            } footer: {
-                Text("基于 ChronosLearnKit v0.6.17，所有生理记忆仅在手表与配对 iPhone 间端到端加密传输。")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield.fill")
                     .font(.caption2)
+                    .foregroundStyle(WatchTheme.calmTurquoise)
+                Text("端到端加密接力")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(WatchTheme.inkPrimary)
+                Spacer()
+                Text("v0.6.17")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(WatchTheme.inkSecondary)
             }
+            .padding(.top, 4)
+            .padding(.bottom, 2)
+
+            row("手腕与代际", "\(wearText) · 第 \(manager.currentGeneration) 代 (\(manager.stepCounter) 窗)")
+            row("密钥协商", syncHeadline)
+            if let clue = manager.latestOwnerClueSummary, !clue.isEmpty {
+                row("主权线索重解释", clue)
+            } else {
+                row("iPhone 确认", manager.phoneAckedGeneration > 0 ? "第 \(manager.phoneAckedGeneration) 代已对齐" : "等待配对回执")
+            }
+
+            Spacer(minLength: 0)
+
+            Text("ChronosLearnKit v0.6.17 · 生理记忆不出端")
+                .font(.system(size: 9.5))
+                .foregroundStyle(WatchTheme.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 2)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            LinearGradient(
+                colors: [WatchTheme.calmTurquoise.opacity(0.18), WatchTheme.bgCanvas],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .containerBackground(WatchTheme.bgSurface.gradient, for: .tabView)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
             Text(title)
-                .font(.caption2)
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(WatchTheme.inkSecondary)
             Text(value)
-                .font(.footnote.monospacedDigit())
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(WatchTheme.inkPrimary)
+                .lineLimit(1)
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WatchTheme.bgSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
