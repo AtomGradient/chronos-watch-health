@@ -4,7 +4,7 @@
 import ChronosLearnKit
 import Foundation
 
-/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` (`v0.6.15+`).
+/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` (`v0.6.17+`).
 ///
 /// Responsibilities:
 /// 1. Imports zero-raw-key portable bundles exported by Apple Watch (`ChronosMemory.importBundle`).

@@ -191,7 +191,7 @@ struct WatchDetailView: View {
                 row("iPhone 确认", manager.phoneAckedGeneration > 0 ? "第 \(manager.phoneAckedGeneration) 代" : "等待回执")
                 row("安全密钥协商", manager.pairedPhonePubkey != nil ? "X25519 已绑定" : "本地血统封包")
             } footer: {
-                Text("基于 ChronosLearnKit v0.6.15，所有生理记忆仅在手表与配对 iPhone 间端到端加密传输。")
+                Text("基于 ChronosLearnKit v0.6.17，所有生理记忆仅在手表与配对 iPhone 间端到端加密传输。")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.inkSecondary)
             }

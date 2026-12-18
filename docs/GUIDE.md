@@ -82,7 +82,7 @@ export CHRONOS_MODEL_MIRROR=modelscope
 
 ## Repository Layout
 
-- `Package.swift` — SwiftPM manifest depending on `AtomGradient/chronos-kit` (`ChronosLearnKit`).
+- `Package.swift` — SwiftPM manifest depending on `AtomGradient/chronos-kit` (`0.6.17`, `ChronosLearnKit`).
 - `project.yml` — XcodeGen specification for the iOS app, iOS Live Activity widget, watchOS app, and watchOS complication widget.
 - `Sources/WatchHealthCore/` — shared library (`WatchHealthLearnerNode`, `PhoneHealthCompanionNode`, data models, and 5-day sample trace).
 - `WatchApp/` & `WatchWidget/` — watchOS collector, `WCSession` transfer manager, and watch complication widget.

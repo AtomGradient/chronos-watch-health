@@ -18,7 +18,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/AtomGradient/chronos-kit.git", from: "0.6.15"),
+        .package(url: "https://github.com/AtomGradient/chronos-kit.git", from: "0.6.17"),
     ],
     targets: [
         .target(

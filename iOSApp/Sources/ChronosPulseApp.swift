@@ -331,7 +331,7 @@ struct PrivacyStatusSheet: View {
         NavigationStack {
             List {
                 Section("隐私与安全架构") {
-                    Text("100% 绑定公网 ChronosLearnKit (v0.6.15+)，零云端上传")
+                    Text("100% 绑定公网 ChronosLearnKit (v0.6.17+)，零云端上传")
                     Text("Apple Watch 与 iPhone 之间采用 X25519 设备公钥封装便携认知包（零裸密钥暴露）")
                 }
                 Section("H/C 认知核实时状态") {

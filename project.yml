@@ -9,7 +9,7 @@ options:
 packages:
   ChronosAppleSDK:
     url: https://github.com/AtomGradient/chronos-kit.git
-    from: "0.6.15"
+    from: "0.6.17"
 
 schemes:
   ChronosPulse:
@@ -36,8 +36,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.6.17"
+        CURRENT_PROJECT_VERSION: "617"
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: iOSApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: iOSApp/ChronosPulse.entitlements
@@ -64,8 +64,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.widget
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.6.17"
+        CURRENT_PROJECT_VERSION: "617"
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: iOSWidget/Info.plist
         SWIFT_VERSION: "5.9"
@@ -86,8 +86,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.watchkitapp
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.6.17"
+        CURRENT_PROJECT_VERSION: "617"
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: WatchApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: WatchApp/ChronosPulseWatch.entitlements
@@ -113,8 +113,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atomgradient.chronospulse.watchkitapp.widget
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.6.17"
+        CURRENT_PROJECT_VERSION: "617"
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: WatchWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: WatchWidget/ChronosPulseWatchWidget.entitlements

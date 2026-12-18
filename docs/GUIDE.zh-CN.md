@@ -82,7 +82,7 @@ export CHRONOS_MODEL_MIRROR=modelscope
 
 ## 目录结构
 
-- `Package.swift` — SwiftPM 包配置，依赖 `AtomGradient/chronos-kit`（`ChronosLearnKit`）。
+- `Package.swift` — SwiftPM 包配置，依赖 `AtomGradient/chronos-kit`（`0.6.17`，`ChronosLearnKit`）。
 - `project.yml` — XcodeGen 工程定义（iOS 应用、灵动岛小组件、watchOS 应用与表盘小组件）。
 - `Sources/WatchHealthCore/` — 跨端核心模块（`WatchHealthLearnerNode`、`PhoneHealthCompanionNode`、数据模型与 5 日合成示例数据）。
 - `WatchApp/` 与 `WatchWidget/` — watchOS 端采集管理、`WCSession` 传输与表盘组件。

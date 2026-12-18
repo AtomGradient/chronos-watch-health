@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 [Chronos SDK](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下本地记录心率、HRV、睡眠与佩戴状态窗口，将记忆加密打包同步给配对的 iPhone；手机端在本地完成个体基线偏移分析与健康问答上下文检索。
+基于 [Chronos SDK 0.6.17](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下本地记录心率、HRV、睡眠与佩戴状态窗口，将记忆加密打包同步给配对的 iPhone；手机端在本地完成个体基线偏移分析与健康问答上下文检索。
 
 ## 环境要求
 
