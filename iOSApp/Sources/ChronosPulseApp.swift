@@ -351,7 +351,7 @@ struct PrivacyStatusSheet: View {
         NavigationStack {
             List {
                 Section("隐私与安全架构") {
-                    Text("100% 本地运行（ChronosKit v0.6.17+），生理数据与生活线索零云端上传")
+                    Text("100% 本地运行（ChronosKit v0.7.0+），生理数据与生活线索零云端上传")
                     Text("Apple Watch 与 iPhone 之间采用 X25519 设备公钥端到端加密同步")
                 }
                 Section("本地加密记忆实时状态") {

@@ -32,7 +32,7 @@ public struct HealthStreamingInsightOutcome: Sendable, Equatable {
     }
 }
 
-/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` and `ChronosInferKit` (`v0.6.17+`).
+/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` and `ChronosInferKit` (`v0.7.0+`).
 ///
 /// Responsibilities:
 /// 1. Imports zero-raw-key portable bundles exported by Apple Watch (`ChronosMemory.importBundle`).
@@ -83,6 +83,23 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         }
     }
 
+    private static let expectedV9ekBytes: UInt64 = 1_733_912
+
+    private static func isCompatibleImplicitV9ekFile(_ path: String) -> Bool {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: path),
+              let size = attrs[.size] as? NSNumber,
+              size.uint64Value == expectedV9ekBytes,
+              let fh = FileHandle(forReadingAtPath: path) else {
+            return false
+        }
+        defer { try? fh.close() }
+        guard let magic = try? fh.read(upToCount: 4) else {
+            return false
+        }
+        return magic == Data("V9EK".utf8)
+    }
+
     public static func resolveDefaultV9ekPath() -> String? {
         let fm = FileManager.default
         if let rawPtr = Darwin.getenv("CHRONOS_V9EK_PATH"),
@@ -93,14 +110,14 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         }
         if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
             let docCandidate = docs.appendingPathComponent("chronos_epistemic_fast_kernel.v9ek").path
-            if fm.fileExists(atPath: docCandidate) {
+            if isCompatibleImplicitV9ekFile(docCandidate) {
                 return docCandidate
             }
         }
         let cacheCandidate = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
             .appendingPathComponent(".cache/chronos/models/chronos_epistemic_fast_kernel.v9ek")
             .path
-        if fm.fileExists(atPath: cacheCandidate) {
+        if isCompatibleImplicitV9ekFile(cacheCandidate) {
             return cacheCandidate
         }
         return nil

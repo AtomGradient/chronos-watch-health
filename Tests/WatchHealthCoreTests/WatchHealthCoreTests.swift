@@ -123,7 +123,7 @@ final class WatchHealthCoreTests: XCTestCase {
         XCTAssertTrue(hrvShift?.isNotableShift == true)
         XCTAssertEqual(hrvShift?.latestValue ?? 0, 34.0, accuracy: 0.01)
 
-        // 5. Query routing + external LLM closure & ZERO_GATE verification on unrelated query
+        // 5. Query routing + external LLM closure & privacy protection verification on unrelated query
         let healthAns = try phone.askHealthQuestion(
             "昨晚熬夜 冰美式咖啡 hrv rhr sleep",
             validAtIso: "2026-11-22T15:10:00Z"

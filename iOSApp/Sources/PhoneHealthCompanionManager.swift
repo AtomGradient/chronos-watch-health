@@ -106,7 +106,7 @@ final class PhoneHealthCompanionManager: NSObject, ObservableObject, WCSessionDe
         let resolvedPubkey = devicePubkey ?? (try? PhoneHealthCompanionNode.devicePublicKey(keystoreDir: Self.keystoreDir())) ?? ""
         var payload: [String: Any] = [
             "ok": errorMessage == nil,
-            "version": "0.6.17",
+            "version": "0.7.0",
             "device_pubkey": resolvedPubkey,
             "keystore_dir": Self.keystoreDir().lastPathComponent,
             "keystore_exists": FileManager.default.fileExists(atPath: Self.keystoreDir().path),

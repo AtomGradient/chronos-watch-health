@@ -4,7 +4,7 @@
 import ChronosLearnKit
 import Foundation
 
-/// Authoritative Apple Watch continual-learning writer node built purely on public `ChronosLearnKit` (`v0.6.17+`).
+/// Authoritative Apple Watch continual-learning writer node built purely on public `ChronosLearnKit` (`v0.7.0+`).
 ///
 /// Responsibilities:
 /// 1. Sub-millisecond ingestion of structured HealthKit physiological closed windows (`bio:*`) and wrist wear transitions (`device:wrist_wear`) into On-Device Encrypted Memory.

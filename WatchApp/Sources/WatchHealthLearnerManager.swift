@@ -579,7 +579,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         let receipt: [String: Any] = [
             "ok": captured.count == 2 && currentGeneration >= 2,
             "sdk": "ChronosLearnKit",
-            "version": "0.6.17",
+            "version": "0.7.0",
             "hardware_machine": hwMachine,
             "system_version": WKInterfaceDevice.current().systemVersion,
             "device_model": WKInterfaceDevice.current().model,
