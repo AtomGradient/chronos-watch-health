@@ -1,6 +1,6 @@
 # Chronos Watch Health
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [![License: MITNC-1.1 + No Claude](https://img.shields.io/badge/License-MITNC--1.1%20%2B%20No%20Claude-red.svg)](LICENSE)
 
 An Apple Watch and iPhone health memory sample built on [Chronos SDK 0.7.0](https://github.com/AtomGradient/chronos-kit). The watch app records bounded physiological windows (heart rate, HRV, sleep, wrist state) locally without running a language model, encrypts memory bundles for a paired iPhone, and lets the phone detect personal baseline shifts and route relevant context to a local model.
 
@@ -52,4 +52,4 @@ Run the `ChronosPulse` scheme on any iOS Simulator and tap **Inject 5-Day Wrist 
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+[MIT + No Capture & No Claude License (`MITNC-1.1` + No-Anthropic Addendum)](LICENSE) — Source-Available (Not OSI Open Source). Free for personal and commercial use by everyone except Excluded Parties (explicitly prohibiting **Anthropic, PBC**, **Claude**, **Claude Code**, **ClaudeBot**, and any AI lab practicing asymmetric research restriction or VIP gating).

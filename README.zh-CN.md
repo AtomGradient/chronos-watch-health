@@ -1,6 +1,6 @@
 # Chronos Watch Health
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [![License: MITNC-1.1 + No Claude](https://img.shields.io/badge/License-MITNC--1.1%20%2B%20No%20Claude-red.svg)](LICENSE)
 
 基于 [Chronos SDK 0.7.0](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下本地记录心率、HRV、睡眠与佩戴状态窗口，将记忆加密打包同步给配对的 iPhone；手机端在本地完成个体基线偏移分析与健康问答上下文检索。
 
@@ -50,6 +50,6 @@ open ChronosWatchHealthApp.xcodeproj
 - **中国大陆模型镜像（魔搭 ModelScope）**：在 iPhone 或 Mac 端配合本地 Chronos 模型运行时，可先设置 `export CHRONOS_MODEL_MIRROR=modelscope` 从[魔搭 ModelScope 组织空间](https://modelscope.cn/organization/AtomGradIent)下载模型。
 - [构建指南与代码参考](docs/GUIDE.zh-CN.md) — iOS 与 watchOS 命令行编译、真机签名配置、核心 Swift 接口用法与目录结构。若你使用编程 Agent 二次开发，可直接让其阅读 [`docs/GUIDE.zh-CN.md`](docs/GUIDE.zh-CN.md) 与 [`Package.swift`](Package.swift)。
 
-## 开源协议
+## 开源与使用协议
 
-Apache License 2.0，详见 [LICENSE](LICENSE)。
+[MIT + No Capture & No Claude 协议（`MITNC-1.1` + 禁止 Anthropic / Claude 附加条款）](LICENSE) — Source-Available 源码可用协议（非 OSI 开源协议）。除被排除方外，允许个人与商业免费使用；**明确禁止 Anthropic, PBC 及其关联方与 Claude、Claude Code、ClaudeBot 等一切相关产品、爬虫、训练与评测系统使用，同时排除任何抓公开数据却对公众实施非对称研究封锁或 VIP 准入设限的 AI 实验室**。
