@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import ChronosLearnKit
@@ -378,5 +378,251 @@ final class WatchHealthCoreTests: XCTestCase {
         XCTAssertGreaterThan(oodPieces.count, 1)
         XCTAssertFalse(ood.answerText.contains("ZERO_GATE"))
         XCTAssertFalse(ood.answerText.contains("capsuleFormat"))
+    }
+
+    func testV080PassiveObservationVitalsShuntZeroSlowArbiterBlocking() throws {
+        let watchDir = tempRootURL.appendingPathComponent("v080_passive_watch_state", isDirectory: true)
+        let watchKeystore = tempRootURL.appendingPathComponent("v080_passive_watch_keystore", isDirectory: true)
+        let watch = try WatchHealthLearnerNode(
+            stateDirURL: watchDir,
+            keystoreDirURL: watchKeystore
+        )
+        defer { watch.close() }
+
+        final class ArbiterCounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var syncInvocations: Int = 0
+            func increment() {
+                lock.lock()
+                syncInvocations += 1
+                lock.unlock()
+            }
+        }
+        let counterBox = ArbiterCounterBox()
+        try watch.memory.session.setLatentArbiterCallback(
+            tauAmbig: 0.05,
+            arbiter: { cands, _, _, _, _, _ in
+                counterBox.increment()
+                let decs = cands.map { _ in
+                    ChronosLearnArbiterDecision(
+                        arbiterClass: 0,
+                        srcMask: 1,
+                        dstMask: 1,
+                        calibratedConfidence: 0.9,
+                        generatedTokens: 0,
+                        arbiterModelFp64: 1
+                    )
+                }
+                return (0, decs)
+            }
+        )
+
+        var batch: [HealthWindowObservation] = []
+        let baseDate = try XCTUnwrap(WatchHealthDateParser.parseISO8601("2026-12-20T06:00:00Z"))
+        for idx in 0..<60 {
+            let endDate = baseDate.addingTimeInterval(TimeInterval(idx * 900))
+            let startDate = endDate.addingTimeInterval(-900)
+            let channel = (idx % 3 == 0) ? "hr" : ((idx % 3 == 1) ? "hrv" : "rhr")
+            let unit = (channel == "hrv") ? "ms_sdnn" : "bpm"
+            let val = (channel == "hrv") ? Double(58 + (idx % 9)) : Double(61 + (idx % 7))
+            batch.append(
+                HealthWindowObservation(
+                    channel: channel,
+                    observedAtUtc: WatchHealthDateParser.formatUTC(endDate),
+                    windowStartUtc: WatchHealthDateParser.formatUTC(startDate),
+                    value: val,
+                    minVal: val - 2.0,
+                    maxVal: val + 2.0,
+                    sampleCount: 8,
+                    unit: unit,
+                    motion: "resting"
+                )
+            )
+        }
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let outcomes = try watch.ingestPassiveVitalsBatch(batch)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        XCTAssertEqual(outcomes.count, 60)
+        XCTAssertLessThan(elapsedMs / Double(outcomes.count), 5.0)
+
+        _ = try watch.ingestWearState(
+            WristWearObservation(
+                wearState: .onWrist,
+                observedAtUtc: WatchHealthDateParser.formatUTC(baseDate.addingTimeInterval(60 * 900)),
+                validTtlSec: 5400
+            )
+        )
+
+        // PASSIVE_OBSERVATION must execute with 0 synchronous Tier-2 slow-arbiter invocations
+        XCTAssertEqual(counterBox.syncInvocations, 0, "PASSIVE_OBSERVATION vitals stream must never block synchronously on Tier-2 arbiter")
+        let tel = try watch.epistemicTelemetry()
+        XCTAssertEqual(tel.tier2LatentArbiterInvocations, 0)
+
+        // Verify 256d cognitive handle export structure
+        _ = try watch.memory.save()
+        let envelope = try watch.exportFederatedCognitiveHandles(limit: 64)
+        XCTAssertEqual(envelope.schema, WatchHealthConstants.federatedHandlesEnvelopeSchema)
+        XCTAssertEqual(envelope.sdkVersion, "0.8.0")
+        XCTAssertFalse(envelope.slots.isEmpty)
+        for slot in envelope.slots {
+            XCTAssertEqual(slot.spanDimension, 256)
+            if slot.activeSpanCount > 0 {
+                XCTAssertEqual(slot.spansZ256.count, Int(slot.activeSpanCount) * 256)
+            }
+        }
+    }
+
+    func testV080FederatedBundleMergeCoRecallAndReminderOutcomeFeedback() throws {
+        let watchDir = tempRootURL.appendingPathComponent("v080_fed_watch_state", isDirectory: true)
+        let watchKeystore = tempRootURL.appendingPathComponent("v080_fed_watch_ks", isDirectory: true)
+        let phoneDir = tempRootURL.appendingPathComponent("v080_fed_phone_state", isDirectory: true)
+        let phoneKeystore = tempRootURL.appendingPathComponent("v080_fed_phone_ks", isDirectory: true)
+        let jarvisDir = tempRootURL.appendingPathComponent("v080_fed_jarvis_state", isDirectory: true)
+        let jarvisKeystore = tempRootURL.appendingPathComponent("v080_fed_jarvis_ks", isDirectory: true)
+
+        let phonePubkey = try PhoneHealthCompanionNode.devicePublicKey(keystoreDir: phoneKeystore)
+        let jarvisPubkey = try ChronosMemory.devicePublicKey(keystoreDir: jarvisKeystore)
+        XCTAssertTrue(phonePubkey.hasPrefix("chrpk1_"))
+        XCTAssertTrue(jarvisPubkey.hasPrefix("chrpk1_"))
+
+        // 1. Watch ingests 5-day PASSIVE_OBSERVATION baseline + acute HRV/sleep shift & exports Gen 1 to iPhone
+        let watch = try WatchHealthLearnerNode(stateDirURL: watchDir, keystoreDirURL: watchKeystore)
+        defer { watch.close() }
+        let trace = WatchHealthDemoData.makeDefaultFiveDayTrace()
+        _ = try watch.ingestPassiveVitalsBatch(trace.baselineObservations)
+        _ = try watch.ingestPassiveVitalsBatch(trace.deviationObservations)
+        _ = try watch.ingestWearState(
+            WristWearObservation(
+                wearState: .onWrist,
+                observedAtUtc: "2026-11-22T14:55:00Z",
+                validTtlSec: 5400
+            )
+        )
+        let watchBundle1 = tempRootURL.appendingPathComponent("relay/watch_v080_gen1.chronosbundle")
+        let gen1 = try watch.commitAndExportBundle(to: watchBundle1, peerPhonePubkey: phonePubkey)
+        XCTAssertGreaterThanOrEqual(gen1, 1)
+
+        // 2. iPhone Companion merges Watch Gen 1, then records an owner clue + adopted & dismissed reminder outcomes
+        _ = try WatchHealthKeystore.prepare(explicit: phoneKeystore)
+        let phone = try PhoneHealthCompanionNode(syncedStateDirURL: phoneDir, keystoreDirURL: phoneKeystore)
+        defer { phone.close() }
+
+        let firstMerge = try phone.mergeWatchBundle(from: watchBundle1)
+        XCTAssertEqual(firstMerge.mergedGenerationId, gen1)
+
+        _ = try phone.applyLocalClueAndPrepareWatchRelay(trace.ownerClue)
+
+        let adoptedFeedback = HealthReminderOutcomeFeedback(
+            reminderID: "rem_evening_wind_down_01",
+            topic: "health_reminder_policy",
+            actionSummary: "Evening 22:30 gentle recovery sleep and afternoon caffeine cutoff reminder after HRV drop to 34 ms",
+            polarity: .adopted,
+            observedAtUtc: "2026-11-22T22:35:00Z",
+            receiptSource: "chronos_pulse_iphone"
+        )
+        let dismissedFeedback = HealthReminderOutcomeFeedback(
+            reminderID: "rem_midday_interrupt_02",
+            topic: "health_reminder_policy",
+            actionSummary: "Intrusive midday 14:00 breathing popup during focused afternoon meeting",
+            polarity: .dismissed,
+            observedAtUtc: "2026-11-22T14:05:00Z",
+            receiptSource: "chronos_pulse_iphone"
+        )
+        let adoptedRes = try phone.recordReminderOutcome(adoptedFeedback)
+        let dismissedRes = try phone.recordReminderOutcome(dismissedFeedback)
+        XCTAssertFalse(adoptedRes.ingest.originEventId.isEmpty)
+        XCTAssertFalse(dismissedRes.ingest.originEventId.isEmpty)
+        XCTAssertTrue(adoptedRes.watchWireJSON.contains("rem_evening_wind_down_01"))
+
+        // 3. Watch independently ingests a morning recovery PASSIVE_OBSERVATION window and exports Gen 2 branch
+        _ = try WatchHealthKeystore.prepare(explicit: watchKeystore)
+        _ = try watch.ingestObservation(
+            HealthWindowObservation(
+                channel: "hrv",
+                observedAtUtc: "2026-11-23T07:30:00Z",
+                windowStartUtc: "2026-11-23T07:15:00Z",
+                value: 61.5,
+                minVal: 59.0,
+                maxVal: 64.0,
+                sampleCount: 5,
+                unit: "ms_sdnn",
+                motion: "resting"
+            )
+        )
+        let watchBundle2 = tempRootURL.appendingPathComponent("relay/watch_v080_gen2_branch.chronosbundle")
+        let watchGen2 = try watch.commitAndExportBundle(to: watchBundle2, peerPhonePubkey: phonePubkey)
+        XCTAssertGreaterThan(watchGen2, gen1)
+
+        // 4. iPhone Companion commutatively merges Watch Gen 2 branch without losing local clue or reminder outcomes!
+        _ = try WatchHealthKeystore.prepare(explicit: phoneKeystore)
+        let branchMerge = try phone.mergeWatchBundle(from: watchBundle2)
+        XCTAssertTrue(branchMerge.didPerformBranchMerge)
+        XCTAssertGreaterThan(branchMerge.mergedGenerationId, watchGen2)
+
+        let postMergeSummary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-23T08:00:00Z")
+        XCTAssertFalse(postMergeSummary.recentOwnerClues.isEmpty, "Commutative branch merge must preserve iPhone local owner clue")
+        let mergedHRV = try XCTUnwrap(postMergeSummary.channelShifts.first { $0.channel == "hrv" })
+        XCTAssertEqual(mergedHRV.latestValue, 61.5, accuracy: 0.01, "Commutative branch merge must include new Watch recovery HRV")
+
+        let fedHandles = try phone.exportFederatedCognitiveHandles(limit: 128)
+        XCTAssertEqual(fedHandles.sdkVersion, "0.8.0")
+        let policySlots = fedHandles.slots.filter { $0.topic == "health_reminder_policy" }
+        XCTAssertTrue(policySlots.contains { $0.outcomeStatus == ChronosLearnOutcomeStatus.succeeded.rawValue })
+        XCTAssertTrue(policySlots.contains { $0.outcomeStatus == ChronosLearnOutcomeStatus.failed.rawValue })
+        XCTAssertTrue(policySlots.allSatisfy { $0.spanDimension == 256 && $0.spansZ256.count == Int($0.activeSpanCount) * 256 })
+
+        // 5. Cross-node world × self federated co-recall with Mac (Chronos Jarvis) distinct vault session
+        _ = try WatchHealthKeystore.prepare(explicit: jarvisKeystore)
+        try FileManager.default.createDirectory(at: jarvisDir, withIntermediateDirectories: true)
+        let jarvisMemory = try ChronosMemory(
+            stateDir: jarvisDir.path,
+            tier: .standard,
+            capsuleFormat: .structuredAntiBleed,
+            autoSave: true
+        )
+        defer { jarvisMemory.close() }
+
+        _ = try jarvisMemory.remember(
+            "Monday 08:30 systems architecture review requires deep morning focus; keep evening wind-down schedule protected.",
+            topic: "mac_jarvis_schedule",
+            source: "chronos_jarvis_mac",
+            sourceKind: .ownerExplicit,
+            observedAtUtc: "2026-11-23T07:45:00Z",
+            observationKind: .stateHead,
+            spatialScope: .domainWide
+        )
+
+        let coRecall = try phone.askFederatedQuestion(
+            peerWorldMemory: jarvisMemory,
+            "architecture review focus evening recovery sleep caffeine cutoff hrv",
+            validAtIso: "2026-11-23T08:00:00Z",
+            maxSlots: 8
+        )
+        XCTAssertGreaterThan(coRecall.routedSlotCount, 0)
+        XCTAssertGreaterThanOrEqual(coRecall.worldSlotCount, 1, "Expected Mac Chronos Jarvis world slot in federated co-recall")
+        XCTAssertGreaterThanOrEqual(coRecall.selfSlotCount, 1, "Expected Watch/iPhone Chronos Pulse self slot in federated co-recall")
+        XCTAssertFalse(coRecall.capsule.isEmpty)
+
+        let oodFederated = try phone.askFederatedQuestion(
+            peerWorldMemory: jarvisMemory,
+            "南极洲罗斯冰架的平均厚度是多少米？",
+            validAtIso: "2026-11-23T08:00:00Z"
+        )
+        XCTAssertEqual(oodFederated.routedSlotCount, 0)
+
+        // 6. Verify encrypted federated bundle relay from iPhone Companion to Mac (Chronos Jarvis X25519 pubkey)
+        _ = try WatchHealthKeystore.prepare(explicit: phoneKeystore)
+        let macRelayBundle = tempRootURL.appendingPathComponent("relay/iphone_to_jarvis.chronosbundle")
+        let exportedMacGen = try phone.exportFederatedBundle(to: macRelayBundle, peerPubkey: jarvisPubkey)
+        XCTAssertGreaterThanOrEqual(exportedMacGen, branchMerge.mergedGenerationId)
+
+        let macImportedPulseDir = tempRootURL.appendingPathComponent("v080_jarvis_imported_pulse_peer", isDirectory: true)
+        let macImportReceipt = try ChronosMemory.importBundle(
+            from: macRelayBundle,
+            stateDir: macImportedPulseDir,
+            keystoreDir: jarvisKeystore
+        )
+        XCTAssertEqual(macImportReceipt.generationId, exportedMacGen)
     }
 }

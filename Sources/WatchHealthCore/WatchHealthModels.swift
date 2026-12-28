@@ -1,11 +1,13 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import Darwin
 import Foundation
 
 public enum WatchHealthConstants {
+    public static let sdkVersion = "0.8.0"
     public static let lineageID = "chronos-v9-personal-health-v1"
+    public static let federatedHandlesEnvelopeSchema = "chronos.pulse.federated_handles.v1"
     public static let watchAppGroupID = "group.com.atomgradient.chronospulse"
     public static let bgTaskIdentifier = "com.atomgradient.chronospulse.silentcpu"
     public static let notificationCategoryID = "CHRONOS_PULSE_HEALTH_INSIGHT"
@@ -23,6 +25,7 @@ public enum WatchHealthConstants {
     public static let watchPubkeyContextKey = "chronos_pulse_watch_pubkey"
     public static let phonePubkeyContextKey = "chronos_pulse_phone_pubkey"
     public static let ownerClueMessageKey = "chronos_pulse_owner_clue_json"
+    public static let reminderOutcomeMessageKey = "chronos_pulse_reminder_outcome_json"
 }
 
 public enum WristWearState: Int32, Codable, Sendable, Equatable {
@@ -210,6 +213,155 @@ public struct OwnerHealthClue: Codable, Sendable, Equatable {
         self.timestampUtc = timestampUtc
         self.topic = topic
         self.text = text
+    }
+}
+
+/// Outcome polarity for health reminder adoption vs. dismissal (`V9SP` strategy prototype consolidation).
+public enum HealthReminderFeedbackPolarity: Int32, Codable, Sendable, Equatable {
+    /// Owner adopted or confirmed the health reminder (`ChronosLearnOutcomeStatus.succeeded = 1`).
+    case adopted = 1
+    /// Owner dismissed or snoozed an unhelpful/ill-timed reminder (`ChronosLearnOutcomeStatus.failed = 2`).
+    case dismissed = 2
+}
+
+/// Action-outcome feedback record enabling `V9SP` strategy prototype & `.v9pp` polarity adaptation across Watch, iPhone, and Mac (`Chronos Jarvis`).
+public struct HealthReminderOutcomeFeedback: Codable, Sendable, Equatable {
+    public var reminderID: String
+    public var topic: String
+    public var actionSummary: String
+    public var polarity: HealthReminderFeedbackPolarity
+    public var observedAtUtc: String
+    public var receiptSource: String
+
+    enum CodingKeys: String, CodingKey {
+        case reminderID = "reminder_id"
+        case topic
+        case actionSummary = "action_summary"
+        case polarity
+        case observedAtUtc = "observed_at_utc"
+        case receiptSource = "receipt_source"
+    }
+
+    public init(
+        reminderID: String,
+        topic: String = "health_reminder_policy",
+        actionSummary: String,
+        polarity: HealthReminderFeedbackPolarity,
+        observedAtUtc: String,
+        receiptSource: String = "chronos_pulse_companion"
+    ) {
+        self.reminderID = reminderID
+        self.topic = topic
+        self.actionSummary = actionSummary
+        self.polarity = polarity
+        self.observedAtUtc = observedAtUtc
+        self.receiptSource = receiptSource
+    }
+}
+
+/// Per-slot `256d` (`Z_256`) manifold cognitive handle snapshot exported for cross-node federated inspection & relay.
+public struct FederatedCognitiveHandleSlot: Codable, Sendable, Equatable {
+    public let originEventID: String
+    public let topic: String
+    public let source: String
+    public let observedAtUtc: String
+    public let validEndUtc: String
+    public let observationKind: Int
+    public let outcomeStatus: Int32
+    public let activeSpanCount: Int32
+    public let activeSubspanMask: UInt16
+    public let spanDimension: Int32
+    public let spansZ256: [Float]
+
+    public init(
+        originEventID: String,
+        topic: String,
+        source: String,
+        observedAtUtc: String,
+        validEndUtc: String,
+        observationKind: Int,
+        outcomeStatus: Int32,
+        activeSpanCount: Int32,
+        activeSubspanMask: UInt16,
+        spanDimension: Int32 = 256,
+        spansZ256: [Float]
+    ) {
+        self.originEventID = originEventID
+        self.topic = topic
+        self.source = source
+        self.observedAtUtc = observedAtUtc
+        self.validEndUtc = validEndUtc
+        self.observationKind = observationKind
+        self.outcomeStatus = outcomeStatus
+        self.activeSpanCount = activeSpanCount
+        self.activeSubspanMask = activeSubspanMask
+        self.spanDimension = spanDimension
+        self.spansZ256 = spansZ256
+    }
+}
+
+/// Zero-raw-key `256d` cognitive handle envelope describing a node's active `H/C` manifold handles and digests.
+public struct FederatedCognitiveHandleEnvelope: Codable, Sendable, Equatable {
+    public let schema: String
+    public let sdkVersion: String
+    public let lineageID: String
+    public let generationID: Int32
+    public let hotCognitiveDigest: String
+    public let coldRecordsDigest: String
+    public let exportedAtUtc: String
+    public let slots: [FederatedCognitiveHandleSlot]
+
+    public init(
+        schema: String = WatchHealthConstants.federatedHandlesEnvelopeSchema,
+        sdkVersion: String = WatchHealthConstants.sdkVersion,
+        lineageID: String = WatchHealthConstants.lineageID,
+        generationID: Int32,
+        hotCognitiveDigest: String,
+        coldRecordsDigest: String,
+        exportedAtUtc: String,
+        slots: [FederatedCognitiveHandleSlot]
+    ) {
+        self.schema = schema
+        self.sdkVersion = sdkVersion
+        self.lineageID = lineageID
+        self.generationID = generationID
+        self.hotCognitiveDigest = hotCognitiveDigest
+        self.coldRecordsDigest = coldRecordsDigest
+        self.exportedAtUtc = exportedAtUtc
+        self.slots = slots
+    }
+}
+
+/// Receipt returned by `PhoneHealthCompanionNode.mergeWatchBundle(from:passphrase:)` after commutatively merging
+/// or bootstrapping an incoming encrypted Watch `.chronosbundle`.
+public struct WatchBundleMergeOutcome: Sendable, Equatable {
+    public let mergedGenerationId: Int32
+    public let activeSlotCount: Int32
+    public let coldRecordCount: Int32
+    public let dedupedEventCount: Int32
+    public let tombstoneSuppressedCount: Int32
+    public let hotCognitiveDigest: String
+    public let coldRecordsDigest: String
+    public let didPerformBranchMerge: Bool
+
+    public init(
+        mergedGenerationId: Int32,
+        activeSlotCount: Int32,
+        coldRecordCount: Int32,
+        dedupedEventCount: Int32,
+        tombstoneSuppressedCount: Int32,
+        hotCognitiveDigest: String,
+        coldRecordsDigest: String,
+        didPerformBranchMerge: Bool
+    ) {
+        self.mergedGenerationId = mergedGenerationId
+        self.activeSlotCount = activeSlotCount
+        self.coldRecordCount = coldRecordCount
+        self.dedupedEventCount = dedupedEventCount
+        self.tombstoneSuppressedCount = tombstoneSuppressedCount
+        self.hotCognitiveDigest = hotCognitiveDigest
+        self.coldRecordsDigest = coldRecordsDigest
+        self.didPerformBranchMerge = didPerformBranchMerge
     }
 }
 

@@ -75,6 +75,18 @@ let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z
 let answer = try phone.askHealthQuestion("How did late work and coffee affect my HRV and sleep?") { context, question in
     myLocalModel(context, question)
 }
+
+// Record reminder adoption/dismissal outcomes (V9SP strategy learning) and co-recall with Mac (Chronos Jarvis):
+try phone.recordReminderOutcome(
+    HealthReminderOutcomeFeedback(
+        reminderID: "rem_evening_wind_down",
+        actionSummary: "22:30 gentle recovery sleep & caffeine cutoff reminder after HRV drop",
+        polarity: .adopted,
+        observedAtUtc: "2026-11-22T22:35:00Z"
+    )
+)
+let handles = try phone.exportFederatedCognitiveHandles()
+let federated = try phone.askFederatedQuestion(peerWorldMemory: jarvisMemory, "How should I schedule tomorrow morning's focus session?")
 ```
 
 To permanently delete matching records on device, use `ChronosMemory.purge(...)` as shown in [`Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift`](../Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift).
@@ -87,7 +99,7 @@ export CHRONOS_MODEL_MIRROR=modelscope
 
 ## Repository Layout
 
-- `Package.swift` — SwiftPM manifest depending on `AtomGradient/chronos-kit` (`0.7.0`, `ChronosLearnKit`).
+- `Package.swift` — SwiftPM manifest depending on `AtomGradient/chronos-kit` (`0.8.0`, `ChronosLearnKit` & `ChronosInferKit`).
 - `project.yml` — XcodeGen specification for the iOS app, iOS Live Activity widget, watchOS app, and watchOS complication widget.
 - `Sources/WatchHealthCore/` — shared library (`WatchHealthLearnerNode`, `PhoneHealthCompanionNode`, data models, and 5-day sample trace).
 - `WatchApp/` & `WatchWidget/` — watchOS collector, `WCSession` transfer manager, and watch complication widget.

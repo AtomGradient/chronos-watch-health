@@ -2,11 +2,11 @@
 
 [English](README.md) | 简体中文 · [![License: MITNC-1.1 + No Claude](https://img.shields.io/badge/License-MITNC--1.1%20%2B%20No%20Claude-red.svg)](LICENSE)
 
-基于 [Chronos SDK 0.7.0](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下本地记录心率、HRV、睡眠与佩戴状态窗口，将记忆加密打包同步给配对的 iPhone；手机端在本地完成个体基线偏移分析与健康问答上下文检索。
+基于 [Chronos SDK 0.8.0](https://github.com/AtomGradient/chronos-kit) 构建的 Apple Watch 与 iPhone 本地健康记忆示例工程。手表端在不运行语言模型的情况下通过 `v0.8.0` `PASSIVE_OBSERVATION` 零阻塞快道记录心率、HRV、睡眠与佩戴状态窗口，将加密记忆增量与 `256d` 联邦认知句柄同步至配对的 iPhone 或 Mac（`Chronos Jarvis`），记录健康提醒采纳/忽略回执（`V9SP`），并在端侧完成个体基线偏移分析与跨节点联合检索。
 
 ## 真机运行截图
 
-以下为 Apple Watch 真机（`ChronosPulseWatch` `0.7.0`）与配对 iPhone 真机（`ChronosPulse` `0.7.0`）的实拍运行界面：
+以下为 Apple Watch 真机（`ChronosPulseWatch` `0.8.0`）与配对 iPhone 真机（`ChronosPulse` `0.8.0`）的实拍运行界面：
 
 | Apple Watch 手腕生理基线静默学习 | Apple Watch 线索更新与 X25519 加密同步 |
 | :---: | :---: |

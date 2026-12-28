@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import SwiftUI
@@ -123,7 +123,7 @@ struct WatchHomeView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WatchTheme.calmTurquoise)
                 Spacer()
-                Text(manager.currentGeneration > 0 ? "#\(manager.currentGeneration)" : "v0.7.0")
+                Text(manager.currentGeneration > 0 ? "#\(manager.currentGeneration)" : "v0.8.0")
                     .font(.caption2.monospacedDigit().weight(.medium))
                     .foregroundStyle(WatchTheme.inkSecondary)
             }
@@ -252,7 +252,7 @@ struct WatchDetailView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(WatchTheme.inkPrimary)
                 Spacer()
-                Text("v0.7.0")
+                Text("v0.8.0")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(WatchTheme.inkSecondary)
             }
@@ -269,7 +269,7 @@ struct WatchDetailView: View {
 
             Spacer(minLength: 0)
 
-            Text("ChronosLearnKit v0.7.0 · 生理记忆不出端")
+            Text("ChronosLearnKit v0.8.0 · 生理记忆不出端")
                 .font(.system(size: 9.5))
                 .foregroundStyle(WatchTheme.inkSecondary)
                 .frame(maxWidth: .infinity, alignment: .center)

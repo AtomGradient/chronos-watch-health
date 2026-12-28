@@ -1,5 +1,5 @@
 // swift-tools-version: 5.9
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import PackageDescription
@@ -22,14 +22,14 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/AtomGradient/chronos-kit.git", from: "0.7.0"),
+        .package(url: "https://github.com/AtomGradient/chronos-kit.git", from: "0.8.0"),
     ],
     targets: [
         .target(
             name: "WatchHealthCore",
             dependencies: [
                 .product(name: "ChronosLearnKit", package: "chronos-kit"),
-                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.macOS, .iOS])),
+                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.iOS])),
             ],
             path: "Sources/WatchHealthCore"
         ),
@@ -38,7 +38,7 @@ let package = Package(
             dependencies: [
                 "WatchHealthCore",
                 .product(name: "ChronosLearnKit", package: "chronos-kit"),
-                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.macOS, .iOS])),
+                .product(name: "ChronosInferKit", package: "chronos-kit", condition: .when(platforms: [.iOS])),
             ],
             path: "iOSApp/Sources",
             linkerSettings: [

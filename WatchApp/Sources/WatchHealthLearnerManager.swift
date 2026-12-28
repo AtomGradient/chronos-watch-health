@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import ChronosLearnKit
@@ -499,6 +499,13 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
             stepCounter = Int(node.stepCounter)
             latestOwnerClueSummary = clue.text
         }
+        if let outcomeJSON = ctx[WatchHealthConstants.reminderOutcomeMessageKey] as? String,
+           let data = outcomeJSON.data(using: .utf8),
+           let feedback = try? JSONDecoder().decode(HealthReminderOutcomeFeedback.self, from: data),
+           let node = try? ensureNode() {
+            _ = try? node.recordReminderOutcome(feedback)
+            stepCounter = Int(node.stepCounter)
+        }
     }
 
     private func updateCachedBioMetric(from obs: HealthWindowObservation) {
@@ -579,7 +586,7 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
         let receipt: [String: Any] = [
             "ok": captured.count == 2 && currentGeneration >= 2,
             "sdk": "ChronosLearnKit",
-            "version": "0.7.0",
+            "version": "0.8.0",
             "hardware_machine": hwMachine,
             "system_version": WKInterfaceDevice.current().systemVersion,
             "device_model": WKInterfaceDevice.current().model,
@@ -662,10 +669,12 @@ final class WatchHealthLearnerManager: NSObject, ObservableObject, WCSessionDele
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         let clueJSON = message[WatchHealthConstants.ownerClueMessageKey] as? String
+        let outcomeJSON = message[WatchHealthConstants.reminderOutcomeMessageKey] as? String
         let pub = message[WatchHealthConstants.phonePubkeyContextKey] as? String
         Task { @MainActor [weak self] in
             var dict: [String: Any] = [:]
             if let clueJSON { dict[WatchHealthConstants.ownerClueMessageKey] = clueJSON }
+            if let outcomeJSON { dict[WatchHealthConstants.reminderOutcomeMessageKey] = outcomeJSON }
             if let pub { dict[WatchHealthConstants.phonePubkeyContextKey] = pub }
             self?.consumeIncomingContext(dict)
         }

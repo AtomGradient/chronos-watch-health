@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
+// Copyright (c) 2026 AtomGradient. All rights reserved.
+
 #if os(iOS)
 import SwiftUI
 

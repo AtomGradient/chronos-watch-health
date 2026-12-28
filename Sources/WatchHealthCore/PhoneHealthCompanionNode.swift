@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import ChronosLearnKit
@@ -32,7 +32,7 @@ public struct HealthStreamingInsightOutcome: Sendable, Equatable {
     }
 }
 
-/// Paired iPhone silent analyzer & context router built purely on public `ChronosLearnKit` and `ChronosInferKit` (`v0.7.0+`).
+/// Paired iPhone silent analyzer, context router & federated relay built purely on public `ChronosLearnKit` and `ChronosInferKit` (`v0.8.0+`).
 ///
 /// Responsibilities:
 /// 1. Imports zero-raw-key portable bundles exported by Apple Watch (`ChronosMemory.importBundle`).
@@ -423,6 +423,239 @@ public final class PhoneHealthCompanionNode: @unchecked Sendable {
         _ = try mem.save()
         let data = try JSONEncoder().encode(clue)
         return (replay, String(decoding: data, as: UTF8.self))
+    }
+
+    /// Commutatively merges an incoming encrypted Watch `.chronosbundle` into local companion state via `mergeRetainedBranch`
+    /// (`chronos_v9_merge_cognitive_handles`) when both share a vault lineage, preserving local clues & reminder outcomes
+    /// alongside newly relayed Watch `PASSIVE_OBSERVATION` vitals (or cleanly bootstrapping via `importWatchBundle` on first sync).
+    @discardableResult
+    public func mergeWatchBundle(
+        from bundleURL: URL,
+        passphrase: String? = nil
+    ) throws -> WatchBundleMergeOutcome {
+        lock.lock()
+        defer { lock.unlock() }
+
+        _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
+        let fm = FileManager.default
+
+        if !ChronosMemory.hasPersistedGeneration(in: syncedStateDirURL.path) {
+            let receipt = try importWatchBundle(from: bundleURL, passphrase: passphrase)
+            let info = try ensureOrCreateLocalMemory().session.info()
+            return WatchBundleMergeOutcome(
+                mergedGenerationId: receipt.generationId,
+                activeSlotCount: info.activeSlotCount,
+                coldRecordCount: info.coldRecordCount,
+                dedupedEventCount: 0,
+                tombstoneSuppressedCount: 0,
+                hotCognitiveDigest: info.hotCognitiveDigest,
+                coldRecordsDigest: info.coldRecordsDigest,
+                didPerformBranchMerge: false
+            )
+        }
+
+        let parentDir = syncedStateDirURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let stageBranchURL = parentDir.appendingPathComponent(
+            ".\(syncedStateDirURL.lastPathComponent).branch_\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let stageMergedURL = parentDir.appendingPathComponent(
+            ".\(syncedStateDirURL.lastPathComponent).merged_\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: stageBranchURL, withIntermediateDirectories: true)
+        defer {
+            if fm.fileExists(atPath: stageBranchURL.path) {
+                try? fm.removeItem(at: stageBranchURL)
+            }
+            if fm.fileExists(atPath: stageMergedURL.path) {
+                try? fm.removeItem(at: stageMergedURL)
+            }
+        }
+
+        _ = try ChronosMemory.importBundle(
+            from: bundleURL,
+            stateDir: stageBranchURL,
+            passphrase: passphrase,
+            keystoreDir: keystoreDirURL
+        )
+
+        let headKey = Self.readKeystoreVaultKeyIfPresent(
+            stateDirURL: syncedStateDirURL,
+            keystoreDirURL: keystoreDirURL
+        )
+        let branchKey = Self.readKeystoreVaultKeyIfPresent(
+            stateDirURL: stageBranchURL,
+            keystoreDirURL: keystoreDirURL
+        )
+        guard let sharedKey = headKey, sharedKey == branchKey else {
+            let receipt = try importWatchBundle(from: bundleURL, passphrase: passphrase)
+            let info = try ensureOrCreateLocalMemory().session.info()
+            return WatchBundleMergeOutcome(
+                mergedGenerationId: receipt.generationId,
+                activeSlotCount: info.activeSlotCount,
+                coldRecordCount: info.coldRecordCount,
+                dedupedEventCount: 0,
+                tombstoneSuppressedCount: 0,
+                hotCognitiveDigest: info.hotCognitiveDigest,
+                coldRecordsDigest: info.coldRecordsDigest,
+                didPerformBranchMerge: false
+            )
+        }
+
+        if let current = memory {
+            _ = try? current.save()
+            memory = nil
+            current.close()
+        }
+
+        try fm.createDirectory(at: stageMergedURL, withIntermediateDirectories: true)
+        let srcVaultURL = syncedStateDirURL.appendingPathComponent("vault.json")
+        if fm.fileExists(atPath: srcVaultURL.path) {
+            try fm.copyItem(
+                at: srcVaultURL,
+                to: stageMergedURL.appendingPathComponent("vault.json")
+            )
+        }
+
+        let mergeSession = try ChronosLearnSession(ownerKey: sharedKey, tier: .standard)
+        let mergeOutcome: ChronosLearnMergeOutcome
+        do {
+            try mergeSession.configureColdPaging(enabled: true, maxLruPages: 32, resetCounters: false)
+            mergeOutcome = try mergeSession.mergeRetainedBranch(
+                headStateDir: syncedStateDirURL.path,
+                branchStateDir: stageBranchURL.path,
+                targetMergedStateDir: stageMergedURL.path
+            )
+            mergeSession.close()
+        } catch {
+            mergeSession.close()
+            throw error
+        }
+
+        _ = try fm.replaceItemAt(
+            syncedStateDirURL,
+            withItemAt: stageMergedURL,
+            backupItemName: nil,
+            options: []
+        )
+
+        let reloaded = try ChronosMemory(
+            stateDir: syncedStateDirURL.path,
+            ownerKey: sharedKey,
+            tier: .standard,
+            v9ekPath: Self.resolveDefaultV9ekPath(),
+            capsuleFormat: .structuredAntiBleed,
+            autoSave: false
+        )
+        self.memory = reloaded
+        return WatchBundleMergeOutcome(
+            mergedGenerationId: mergeOutcome.mergedGenerationId,
+            activeSlotCount: mergeOutcome.activeSlotCount,
+            coldRecordCount: mergeOutcome.coldRecordCount,
+            dedupedEventCount: mergeOutcome.dedupedEventCount,
+            tombstoneSuppressedCount: mergeOutcome.tombstoneSuppressedCount,
+            hotCognitiveDigest: mergeOutcome.hotCognitiveDigest,
+            coldRecordsDigest: mergeOutcome.coldRecordsDigest,
+            didPerformBranchMerge: true
+        )
+    }
+
+    /// Exports an encrypted zero-raw-key federated bundle sealed for a paired Mac (`Chronos Jarvis` `chrpk1_...`) or passphrase.
+    @discardableResult
+    public func exportFederatedBundle(
+        to bundleURL: URL,
+        peerPubkey: String? = nil,
+        passphrase: String? = nil
+    ) throws -> Int32 {
+        _ = try WatchHealthKeystore.prepare(explicit: keystoreDirURL)
+        let mem = try ensureOrCreateLocalMemory()
+        let saved = try mem.save()
+        try mem.exportBundle(
+            to: bundleURL,
+            passphrase: passphrase,
+            peerPubkey: peerPubkey
+        )
+        return saved.generationId
+    }
+
+    /// Exports active `256d` (`Z_256`) cognitive handle vectors and bitemporal/outcome digests for cross-node federated relay.
+    public func exportFederatedCognitiveHandles(
+        limit: Int = 64
+    ) throws -> FederatedCognitiveHandleEnvelope {
+        let mem = try ensureOrCreateLocalMemory()
+        return try WatchHealthIntrospectionDecoder.exportFederatedCognitiveHandles(
+            from: mem,
+            limit: limit
+        )
+    }
+
+    /// Performs cross-node `world × self` federated co-recall (`ChronosLearnSession.routeFederated`) pairing this companion's
+    /// physiological & lifestyle memory (`selfSession`) with an external sovereign session such as Mac `Chronos Jarvis` (`worldSession`).
+    public func askFederatedQuestion(
+        peerWorldMemory: ChronosMemory,
+        _ question: String,
+        validAtIso: String? = nil,
+        knownAtIso: String? = nil,
+        routeMode: ChronosLearnRoutingMode = .eventHistory,
+        maxSlots: Int32 = 6
+    ) throws -> ChronosLearnFederatedOutcome {
+        let localMem = try ensureOrCreateLocalMemory()
+        return try ChronosLearnSession.routeFederated(
+            worldSession: peerWorldMemory.session,
+            selfSession: localMem.session,
+            query: question,
+            options: ChronosLearnRouteOptions(
+                routeMode: routeMode,
+                maxSlots: maxSlots,
+                neighborHops: 1,
+                validAtIso: validAtIso,
+                knownAtIso: knownAtIso
+            ),
+            maxSlotsOut: max(6, maxSlots)
+        )
+    }
+
+    /// Records a health reminder adoption (`.adopted`) or dismissal (`.dismissed`) receipt locally for `V9SP` strategy learning,
+    /// commits a generation, and returns the wire JSON for Apple Watch / Mac federated sync.
+    @discardableResult
+    public func recordReminderOutcome(
+        _ feedback: HealthReminderOutcomeFeedback
+    ) throws -> (ingest: ChronosLearnIngestOutcome, watchWireJSON: String) {
+        let trimmedSummary = feedback.actionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !feedback.reminderID.isEmpty,
+              !trimmedSummary.isEmpty,
+              WatchHealthDateParser.parseISO8601(feedback.observedAtUtc) != nil else {
+            throw NSError(
+                domain: "WatchHealthCore.PhoneHealthCompanionNode",
+                code: -22,
+                userInfo: [NSLocalizedDescriptionKey: "HealthReminderOutcomeFeedback requires non-empty reminderID, actionSummary, and valid ISO-8601 timestamp"]
+            )
+        }
+        let mem = try ensureOrCreateLocalMemory()
+        let learnStatus: ChronosLearnOutcomeStatus = (feedback.polarity == .adopted) ? .succeeded : .failed
+        let ingest = try mem.session.ingestExperienceV2(
+            ExperienceV2(
+                source: "chronos_pulse_reminder",
+                sourceKind: .ownerExplicit,
+                observedAtUtc: feedback.observedAtUtc,
+                topic: feedback.topic.isEmpty ? "health_reminder_policy" : feedback.topic,
+                text: trimmedSummary,
+                observationKind: .episodicEvent,
+                spatialScope: .domainWide,
+                sensitivity: 1,
+                outcomeStatus: learnStatus,
+                episodeId: feedback.reminderID,
+                fragmentIdx: 0,
+                byteSpanStart: 0,
+                byteSpanEnd: UInt32(trimmedSummary.utf8.count),
+                receiptSource: feedback.receiptSource.isEmpty ? "chronos_pulse_companion" : feedback.receiptSource
+            )
+        )
+        _ = try mem.save()
+        let data = try JSONEncoder().encode(feedback)
+        return (ingest, String(decoding: data, as: UTF8.self))
     }
 
     /// Routes a health question against `ChronosMemory` using relevant memory context.

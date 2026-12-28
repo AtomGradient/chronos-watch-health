@@ -2,11 +2,11 @@
 
 English | [简体中文](README.zh-CN.md) · [![License: MITNC-1.1 + No Claude](https://img.shields.io/badge/License-MITNC--1.1%20%2B%20No%20Claude-red.svg)](LICENSE)
 
-An Apple Watch and iPhone health memory sample built on [Chronos SDK 0.7.0](https://github.com/AtomGradient/chronos-kit). The watch app records bounded physiological windows (heart rate, HRV, sleep, wrist state) locally without running a language model, encrypts memory bundles for a paired iPhone, and lets the phone detect personal baseline shifts and route relevant context to a local model.
+An Apple Watch and iPhone health memory sample built on [Chronos SDK 0.8.0](https://github.com/AtomGradient/chronos-kit). The watch app records bounded physiological windows (heart rate, HRV, sleep, wrist state) locally via the `v0.8.0` `PASSIVE_OBSERVATION` fast shunt without running a language model, encrypts zero-raw-key memory bundles and `256d` federated cognitive handles for a paired iPhone or Mac (`Chronos Jarvis`), records reminder adoption/dismissal outcomes (`V9SP`), and routes relevant context to a local model.
 
 ## Screenshots
 
-Real runtime captures from Apple Watch (`ChronosPulseWatch` `0.7.0`) and paired iPhone (`ChronosPulse` `0.7.0`):
+Real runtime captures from Apple Watch (`ChronosPulseWatch` `0.8.0`) and paired iPhone (`ChronosPulse` `0.8.0`):
 
 | Apple Watch Wrist Physiological Learner | Apple Watch Encrypted X25519 Relay |
 | :---: | :---: |

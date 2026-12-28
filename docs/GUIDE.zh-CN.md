@@ -75,6 +75,18 @@ let summary = try phone.analyzePersonalBaseline(nowUtcIso: "2026-11-22T15:10:00Z
 let answer = try phone.askHealthQuestion("熬夜和冰美式咖啡对我的 HRV 与睡眠有什么影响？") { context, question in
     myLocalModel(context, question)
 }
+
+// 记录健康提醒采纳/忽略回执（V9SP 策略演化）并与 Mac（Chronos Jarvis）跨节点联合检索：
+try phone.recordReminderOutcome(
+    HealthReminderOutcomeFeedback(
+        reminderID: "rem_evening_wind_down",
+        actionSummary: "HRV 下降后的 22:30 温和恢复睡眠与下午戒咖啡提醒",
+        polarity: .adopted,
+        observedAtUtc: "2026-11-22T22:35:00Z"
+    )
+)
+let handles = try phone.exportFederatedCognitiveHandles()
+let federated = try phone.askFederatedQuestion(peerWorldMemory: jarvisMemory, "结合昨晚 HRV 恢复状态，明早重点工作时段该如何安排？")
 ```
 
 如需在本地彻底删除指定记录，可按 [`Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift`](../Tests/WatchHealthCoreTests/WatchHealthCoreTests.swift) 中的示例调用 `ChronosMemory.purge(...)`。
@@ -87,7 +99,7 @@ export CHRONOS_MODEL_MIRROR=modelscope
 
 ## 目录结构
 
-- `Package.swift` — SwiftPM 包配置，依赖 `AtomGradient/chronos-kit`（`0.7.0`，`ChronosLearnKit`）。
+- `Package.swift` — SwiftPM 包配置，依赖 `AtomGradient/chronos-kit`（`0.8.0`，`ChronosLearnKit` 与 `ChronosInferKit`）。
 - `project.yml` — XcodeGen 工程定义（iOS 应用、灵动岛小组件、watchOS 应用与表盘小组件）。
 - `Sources/WatchHealthCore/` — 跨端核心模块（`WatchHealthLearnerNode`、`PhoneHealthCompanionNode`、数据模型与 5 日合成示例数据）。
 - `WatchApp/` 与 `WatchWidget/` — watchOS 端采集管理、`WCSession` 传输与表盘组件。

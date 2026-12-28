@@ -1,15 +1,21 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1-NoClaude
 // Copyright (c) 2026 AtomGradient. All rights reserved.
 
 import ChronosLearnKit
 import Foundation
 
-/// Authoritative Apple Watch continual-learning writer node built purely on public `ChronosLearnKit` (`v0.7.0+`).
+public extension ChronosLearnSource {
+    /// Explicit `v0.8.0` alias for `CHRONOS_SOURCE_KIND_PASSIVE_OBSERVATION` (`1`),
+    /// routing high-frequency wearable vitals through the zero-blocking passive telemetry shunt.
+    static var passiveObservation: ChronosLearnSource { .passiveObserve }
+}
+
+/// Authoritative Apple Watch continual-learning writer node built purely on public `ChronosLearnKit` (`v0.8.0+`).
 ///
 /// Responsibilities:
-/// 1. Sub-millisecond ingestion of structured HealthKit physiological closed windows (`bio:*`) and wrist wear transitions (`device:wrist_wear`) into On-Device Encrypted Memory.
-/// 2. Causal reinterpretation of stored personal history when owner lifestyle clues arrive (`chronos_learn_replay`).
-/// 3. Zero-raw-key portable bundle export (`exportBundle(to:peerPubkey:)` or `passphrase`) for `WCSession.transferFile` point-to-point relay to the paired iPhone.
+/// 1. Sub-millisecond `PASSIVE_OBSERVATION` ingestion of structured HealthKit physiological closed windows (`bio:*`) and wrist wear transitions (`device:wrist_wear`) with zero synchronous Tier-2 slow-arbitration blocking.
+/// 2. Causal reinterpretation of stored personal history when owner lifestyle clues or reminder adoption/dismissal outcomes arrive (`chronos_learn_replay` & `V9SP` outcome feedback).
+/// 3. Zero-raw-key portable bundle export (`exportBundle(to:peerPubkey:)`) and `256d` (`Z_256`) federated cognitive handle export for iPhone and Mac (`Chronos Jarvis`) relay.
 public final class WatchHealthLearnerNode: @unchecked Sendable {
     public let memory: ChronosMemory
     public let stateDirURL: URL
@@ -24,7 +30,8 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
         stateDirURL: URL,
         keystoreDirURL: URL? = nil,
         ownerKey: String? = nil,
-        tier: ChronosLearnTier = .standard
+        tier: ChronosLearnTier = .standard,
+        v9ekPath: String? = nil
     ) throws {
         try FileManager.default.createDirectory(at: stateDirURL, withIntermediateDirectories: true)
         let resolvedKeystoreURL = try WatchHealthKeystore.prepare(
@@ -37,6 +44,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
             stateDir: stateDirURL.path,
             ownerKey: ownerKey,
             tier: tier,
+            v9ekPath: v9ekPath,
             capsuleFormat: .structuredAntiBleed,
             autoSave: false
         )
@@ -90,7 +98,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
             payload,
             topic: obs.canonicalTopic,
             source: "apple_watch_hk",
-            sourceKind: .passiveObserve,
+            sourceKind: .passiveObservation,
             observedAtUtc: obs.observedAtUtc,
             observationKind: resolvedWindowStartUtc != nil ? .boundedWindow : .stateHead,
             spatialScope: .localFov,
@@ -147,7 +155,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
             payload,
             topic: "device:wrist_wear",
             source: "apple_watch_sensor",
-            sourceKind: .passiveObserve,
+            sourceKind: .passiveObservation,
             observedAtUtc: wear.observedAtUtc,
             observationKind: .stateHead,
             spatialScope: .localFov,
@@ -195,7 +203,7 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
     }
 
     /// Persists the next encrypted generation on Watch and exports a zero-raw-key portable bundle
-    /// ready for `WCSession.transferFile` to the paired iPhone.
+    /// ready for `WCSession.transferFile` to the paired iPhone or federated Mac (`Chronos Jarvis`).
     @discardableResult
     public func commitAndExportBundle(
         to bundleURL: URL,
@@ -210,6 +218,76 @@ public final class WatchHealthLearnerNode: @unchecked Sendable {
             peerPubkey: peerPhonePubkey
         )
         return saved.generationId
+    }
+
+    /// Streams a batch of high-frequency physiological windows through the `v0.8.0` `PASSIVE_OBSERVATION` fast shunt
+    /// (`tier2LatentArbiterInvocations == 0`, zero synchronous slow-arbitration blocking).
+    @discardableResult
+    public func ingestPassiveVitalsBatch(
+        _ observations: [HealthWindowObservation]
+    ) throws -> [ChronosLearnIngestOutcome] {
+        var outcomes: [ChronosLearnIngestOutcome] = []
+        outcomes.reserveCapacity(observations.count)
+        for obs in observations {
+            outcomes.append(try ingestObservation(obs))
+        }
+        return outcomes
+    }
+
+    /// Records a health reminder adoption (`.adopted`) or dismissal (`.dismissed`) receipt for `V9SP` strategy learning.
+    @discardableResult
+    public func recordReminderOutcome(
+        _ feedback: HealthReminderOutcomeFeedback
+    ) throws -> ChronosLearnIngestOutcome {
+        let trimmedSummary = feedback.actionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !feedback.reminderID.isEmpty,
+              !trimmedSummary.isEmpty,
+              WatchHealthDateParser.parseISO8601(feedback.observedAtUtc) != nil else {
+            throw NSError(
+                domain: "WatchHealthCore.WatchHealthLearnerNode",
+                code: -22,
+                userInfo: [NSLocalizedDescriptionKey: "HealthReminderOutcomeFeedback requires non-empty reminderID, actionSummary, and valid ISO-8601 timestamp"]
+            )
+        }
+        let learnStatus: ChronosLearnOutcomeStatus = (feedback.polarity == .adopted) ? .succeeded : .failed
+        let outcome = try memory.session.ingestExperienceV2(
+            ExperienceV2(
+                source: "chronos_pulse_reminder",
+                sourceKind: .ownerExplicit,
+                observedAtUtc: feedback.observedAtUtc,
+                topic: feedback.topic.isEmpty ? "health_reminder_policy" : feedback.topic,
+                text: trimmedSummary,
+                observationKind: .episodicEvent,
+                spatialScope: .domainWide,
+                sensitivity: 1,
+                outcomeStatus: learnStatus,
+                episodeId: feedback.reminderID,
+                fragmentIdx: 0,
+                byteSpanStart: 0,
+                byteSpanEnd: UInt32(trimmedSummary.utf8.count),
+                receiptSource: feedback.receiptSource.isEmpty ? "chronos_pulse_watch" : feedback.receiptSource
+            )
+        )
+        lock.lock()
+        stepCounterValue += 1
+        lock.unlock()
+        return outcome
+    }
+
+    /// Exports active `256d` (`Z_256`) cognitive handle vectors and bitemporal/outcome digests (zero raw vault key exposure)
+    /// for cross-node federated inspection & relay to iPhone / Mac (`Chronos Jarvis`).
+    public func exportFederatedCognitiveHandles(
+        limit: Int = 64
+    ) throws -> FederatedCognitiveHandleEnvelope {
+        try WatchHealthIntrospectionDecoder.exportFederatedCognitiveHandles(
+            from: memory,
+            limit: limit
+        )
+    }
+
+    /// Reads Tier-1 / Tier-2 epistemic telemetry (verifying zero synchronous Tier-2 blocking on `PASSIVE_OBSERVATION` streams).
+    public func epistemicTelemetry(originEventId: String? = nil) throws -> ChronosLearnEpistemicTelemetry {
+        try memory.session.epistemicTelemetry(originEventId: originEventId)
     }
 
     public func latestClosedWindowEpoch(for channel: String) -> TimeInterval? {
